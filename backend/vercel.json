@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "flask",
+  "functions": {
+    "app.py": {
+      "maxDuration": 60,
+      "includeFiles": "artifacts/**",
+      "excludeFiles": "{tests/**,evaluation/**,train.py,plot.py,requirements-train.txt}"
+    }
+  },
+  "git": {"deploymentEnabled": false}
+}

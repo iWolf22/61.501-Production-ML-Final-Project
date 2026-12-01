@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+node_modules/
+.next/
+.vercel/
+backend/artifacts/
+backend/evaluation/
+*.tsbuildinfo
+next-env.d.ts
+/Project Instructions- PML 2026.pdf

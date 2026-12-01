@@ -1,0 +1,70 @@
+@layer theme, base, mui, components, utilities;
+@import "tailwindcss";
+
+:root {
+  color: #172d29;
+  background: #f3f7f4;
+  font-family: "DM Sans Variable", system-ui, sans-serif;
+}
+
+button:focus-visible, a:focus-visible { outline: 2px solid #147b6c; outline-offset: 3px; }
+.shell { width: min(1120px, 100% - 3rem); margin-inline: auto; }
+.site-header { padding-block: 1rem; background: #fff; border-bottom: 1px solid #dce8e1; }
+.wordmark { display: flex; align-items: center; gap: .65rem; font-size: 1.12rem; font-weight: 750; }
+.wordmark i {
+  display: flex; flex-direction: column; gap: 3px; justify-content: center; align-items: center;
+  width: 30px; height: 30px; border-radius: 8px; background: #0c6356;
+}
+.wordmark b { width: 14px; height: 1.5px; background: #e1f4e8; border-radius: 2px; }
+.wordmark b:nth-child(2) { width: 18px; }
+.wordmark b:nth-child(3) { width: 10px; }
+.refresh.MuiButton-root { text-transform: none; padding-inline: 1rem; }
+.intro { margin-block: 2.5rem 1.4rem; }
+.intro h1 { font-size: clamp(2.2rem, 5vw, 3.65rem); letter-spacing: -.065em; line-height: 1.06; font-weight: 760; }
+.intro p { margin-top: .65rem; color: #4e6860; }
+.location { color: #3c5b52; font-size: .9rem; font-weight: 650; padding-bottom: .12rem; }
+.hero {
+  display: grid;
+  color: #f1faf3; background: radial-gradient(ellipse at 82% 0%, #225a4e, transparent 65%), #113c34;
+  border-radius: 18px; gap: 1rem; padding: clamp(1.35rem, 4vw, 2.2rem);
+}
+.hero h2 { font-size: 1.02rem; font-weight: 700; }
+.target { margin-top: .25rem; color: #c0dfce; }
+.forecast-card {
+  padding: .85rem 1.1rem; background: #e3fff211; border: 1px solid #d8fff52e; border-radius: 12px;
+}
+.forecast-card h3 { font-weight: 650; }
+.forecast-value strong {
+  font-size: clamp(2.6rem, 6vw, 4rem); font-weight: 690; line-height: 1.1;
+  letter-spacing: -.05em; font-variant-numeric: tabular-nums;
+}
+.forecast-value span { color: #c6e7d6; font-weight: 650; }
+.forecast-unavailable { margin-top: .4rem; font-size: 1.25rem; font-weight: 700; }
+.issue-time { color: #c0dfce; font-size: .9rem; }
+.forecast-card .spike { margin-top: .4rem; color: #472c00; background: #f8d68c; }
+.history-card {
+  margin-top: 1.35rem; padding: clamp(1.1rem, 3.5vw, 1.85rem);
+  border: 1px solid #dbe8e1; border-radius: 18px; background: #fff;
+}
+.history-heading h2 { font-size: 1.55rem; font-weight: 750; letter-spacing: -.035em; }
+.history-heading p { margin-top: .22rem; color: #4e6860; }
+.metric-grid { margin-top: 1.2rem; gap: .65rem; }
+.metric-grid > div { padding: .75rem .9rem; border: 1px solid #dfeae3; border-radius: 11px; background: #f8fbf9; }
+.metric-grid span { display: block; color: #4a635b; font-size: .9rem; }
+.metric-grid strong { font-size: 1rem; font-weight: 720; font-variant-numeric: tabular-nums; }
+.empty-chart {
+  display: grid; place-content: center; text-align: center; padding: 1.4rem;
+  min-height: 12rem; margin-top: 1rem; background: #fbfdfb; border: 1px dashed #c7dad1; border-radius: 12px;
+}
+.history-table { margin-block: .6rem; }
+.history-table .MuiTableCell-root { border-color: #e4ede8; font-variant-numeric: tabular-nums; }
+.history-table thead { background: #f5f9f6; }
+.history-table .MuiTableCell-head { font-weight: 750; }
+.table-button { cursor: pointer; color: #08675a; font-weight: 650; }
+.site-footer { padding-block: 1.4rem 2rem; color: #4e6860; font-size: .87rem; }
+.site-footer a { text-decoration: underline; text-underline-offset: 2px; }
+
+@media (max-width: 650px) {
+  .shell { width: calc(100% - 1.75rem); }
+  .intro { margin-block: 1.85rem 1rem; }
+}
