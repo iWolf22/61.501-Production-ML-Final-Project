@@ -129,13 +129,14 @@ jobs:
               ([.predictions.random_forest, .predictions.linear_regression] |
                 all(length == 2 and any(.[]; (.predicted_pm25 | type) == "number")))
             '
-          vercel promote "$candidate" --yes --token="$VERCEL_TOKEN"
+          bash ../.github/scripts/promote-vercel.sh "$candidate" "$API_URL"
           curl --fail-with-body --silent --show-error --retry 2 --max-time 55 \
             "${auth[@]}" --json "$body" "${API_URL%/}/inference" | jq -e --arg expected "$expected" '.model_version == $expected'
       - name: Build and deploy Next.js
         working-directory: web
         env:
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_WEB_PROJECT_ID }}
+          WEB_URL: ${{ vars.VERCEL_WEB_URL }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_WEB_TOKEN }}
         run: |
           set -euo pipefail
@@ -148,4 +149,4 @@ jobs:
             echo 'Next.js did not render any scored replay hours'
             exit 1
           fi
-          vercel promote "$candidate" --yes --token="$VERCEL_TOKEN"
+          bash ../.github/scripts/promote-vercel.sh "$candidate" "$WEB_URL"
