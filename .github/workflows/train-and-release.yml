@@ -79,6 +79,12 @@ jobs:
     environment: production
     env:
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_URL_FILTER: >-
+        gsub("^\\s+|\\s+$"; "") as $stdout
+        | (try ($stdout | fromjson) catch $stdout)
+        | if type == "object" then .deployment.url // .url else . end
+        | if type == "string" and test("^https://[A-Za-z0-9.-]+\\.vercel\\.app$")
+          then . else error("Vercel did not return a deployment URL") end
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -104,7 +110,7 @@ jobs:
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
-          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -er .deployment.url)
+          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -Rers "$VERCEL_URL_FILTER")
           expected=$(jq -r .model_id artifacts/metrics.json)
           auth=()
           if [[ -n "$FLASK_PROTECTION_BYPASS" ]]; then
@@ -135,7 +141,7 @@ jobs:
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
-          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -er .deployment.url)
+          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -Rers "$VERCEL_URL_FILTER")
           curl --fail --silent --show-error --retry 3 --max-time 55 "$candidate" --output dashboard.html
           grep -Fq '24-hour retrospective replay' dashboard.html
           if ! grep -Eq '[1-9][0-9]* of 24 hours scored' dashboard.html; then
