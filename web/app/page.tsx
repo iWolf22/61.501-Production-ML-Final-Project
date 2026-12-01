@@ -10,10 +10,13 @@ const REPLAY_HOURS = 24;
 async function infer(dates: string[]): Promise<Predictions | null> {
   const url = process.env.FLASK_API_URL;
   if (!url) return null;
+  const headers = new Headers({ "Content-Type": "application/json" });
+  const bypass = process.env.FLASK_PROTECTION_BYPASS;
+  if (bypass) headers.set("x-vercel-protection-bypass", bypass);
   try {
     const response = await fetch(new URL("/inference", url), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ dates, models: MODELS.map(({ id }) => id) }),
       cache: "no-store",
       signal: AbortSignal.timeout(40_000),

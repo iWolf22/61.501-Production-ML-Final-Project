@@ -78,7 +78,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
     steps:
       - uses: actions/checkout@v6
@@ -98,13 +97,19 @@ jobs:
         working-directory: backend
         env:
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_API_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_API_TOKEN }}
           API_URL: ${{ vars.FLASK_API_URL }}
+          FLASK_PROTECTION_BYPASS: ${{ secrets.FLASK_PROTECTION_BYPASS }}
         run: |
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
           candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -er .deployment.url)
           expected=$(jq -r .model_id artifacts/metrics.json)
+          auth=()
+          if [[ -n "$FLASK_PROTECTION_BYPASS" ]]; then
+            auth=(-H "x-vercel-protection-bypass: $FLASK_PROTECTION_BYPASS")
+          fi
           now=$(date +%s)
           hour=$((now / 3600 * 3600))
           previous=$(date -u -d "@$((hour - 3600))" +%FT%TZ)
@@ -112,7 +117,7 @@ jobs:
           body=$(jq -nc --arg previous "$previous" --arg next "$next" \
             '{dates: [$previous, $next], models: ["random_forest", "linear_regression"]}')
           curl --fail-with-body --silent --show-error --retry 2 --max-time 55 \
-            --json "$body" "$candidate/inference" |
+            "${auth[@]}" --json "$body" "$candidate/inference" |
             jq -e --arg expected "$expected" '
               .model_version == $expected and
               ([.predictions.random_forest, .predictions.linear_regression] |
@@ -120,11 +125,12 @@ jobs:
             '
           vercel promote "$candidate" --yes --token="$VERCEL_TOKEN"
           curl --fail-with-body --silent --show-error --retry 2 --max-time 55 \
-            --json "$body" "${API_URL%/}/inference" | jq -e --arg expected "$expected" '.model_version == $expected'
+            "${auth[@]}" --json "$body" "${API_URL%/}/inference" | jq -e --arg expected "$expected" '.model_version == $expected'
       - name: Build and deploy Next.js
         working-directory: web
         env:
           VERCEL_PROJECT_ID: ${{ vars.VERCEL_WEB_PROJECT_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_WEB_TOKEN }}
         run: |
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
