@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
-          candidate=$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN")
+          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -er .deployment.url)
           expected=$(jq -r .model_id artifacts/metrics.json)
           now=$(date +%s)
           hour=$((now / 3600 * 3600))
@@ -129,7 +129,7 @@ jobs:
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
           vercel build --prod --token="$VERCEL_TOKEN"
-          candidate=$(vercel deploy --prebuilt --prod --skip-domain --token="$VERCEL_TOKEN")
+          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -er .deployment.url)
           curl --fail --silent --show-error --retry 3 --max-time 55 "$candidate" --output dashboard.html
           grep -Fq '24-hour retrospective replay' dashboard.html
           if ! grep -Eq '[1-9][0-9]* of 24 hours scored' dashboard.html; then
