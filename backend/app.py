@@ -6,14 +6,16 @@ from functools import lru_cache
 from pathlib import Path
 
 import joblib
-import numpy as np
 import requests
 from flask import Flask, request
 
-from open_meteo import AIR_MODEL, FEATURES, HOUR, WEATHER_MODEL, features, hour_start, pm25, recent_air, recent_weather
+from forecasting import CHANGE_MODELS, MODELS, predict
+from open_meteo import (
+    AIR_MODEL, CHANGE_FEATURES, HOUR, WEATHER_MODEL, change_features, features, hour_start, pm25,
+    recent_air, recent_weather,
+)
 
 ARTIFACTS = Path(__file__).with_name("artifacts")
-MODELS = ("random_forest", "linear_regression")
 REPLAY_HOURS = 24
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 8_192
@@ -23,7 +25,7 @@ app.config["MAX_CONTENT_LENGTH"] = 8_192
 def artifact():
     report = json.loads((ARTIFACTS / "metrics.json").read_text())
     model_path = ARTIFACTS / "model.joblib"
-    if (report["features"], report["air_model"], report["weather_model"]) != (FEATURES, AIR_MODEL, WEATHER_MODEL):
+    if (report["features"], report["air_model"], report["weather_model"]) != (CHANGE_FEATURES, AIR_MODEL, WEATHER_MODEL):
         raise ValueError("The model artifact uses a different input contract")
     if hashlib.sha256(model_path.read_bytes()).hexdigest() != report["model_sha256"]:
         raise ValueError("Model and metrics are from different training runs")
@@ -79,22 +81,21 @@ def inference():
         with ThreadPoolExecutor(max_workers=2) as pool:
             air, weather = pool.map(read_source, (recent_air, recent_weather))
     rows = []
-    inputs = []
-    indexes = []
-    for index, (target, available) in enumerate(zip(targets, supported)):
+    sources = []
+    for target, available in zip(targets, supported):
         source = target - HOUR
+        sources.append(source if available else None)
         rows.append({
             "target_time": datetime.fromtimestamp(target, UTC).isoformat(),
             "input_pm25": pm25(air.get(source)) if available else None,
             "reference_pm25": pm25(air.get(target)) if available and target < current else None,
         })
-        values = features(air, weather, source) if available else None
-        if values is not None:
-            indexes.append(index)
-            inputs.append(values)
 
     predictions = {}
     for name in names:
-        values = dict(zip(indexes, np.maximum(0, models[name].predict(inputs)).tolist())) if inputs else {}
+        build = change_features if name in CHANGE_MODELS else features
+        inputs = {index: build(air, weather, source) for index, source in enumerate(sources) if source is not None}
+        inputs = {index: values for index, values in inputs.items() if values is not None}
+        values = dict(zip(inputs, predict(name, models[name], list(inputs.values())).tolist())) if inputs else {}
         predictions[name] = [{**row, "predicted_pm25": values.get(index)} for index, row in enumerate(rows)]
     return {"model_version": version, "predictions": predictions}

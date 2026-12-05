@@ -1,6 +1,7 @@
 export const MODELS = [
   { id: "random_forest", name: "Random forest", color: "#008578" },
   { id: "linear_regression", name: "Linear regression", color: "#7352a3" },
+  { id: "gradient_boosting", name: "Gradient boosting", color: "#b4541e" },
 ] as const;
 
 type ModelId = (typeof MODELS)[number]["id"];

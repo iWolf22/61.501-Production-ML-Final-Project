@@ -9,15 +9,16 @@ from zoneinfo import ZoneInfo
 
 import joblib
 import numpy as np
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from forecasting import CHANGE_MODELS, MODELS, predict
 from open_meteo import (
-    AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, FEATURES, HOUR, WEATHER_MODEL,
-    WEATHER_UNITS, features, fetch, hourly, pm25,
+    AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, CHANGE_FEATURES, FEATURES, HOUR, WEATHER_MODEL,
+    WEATHER_UNITS, change_features, fetch, hourly, pm25,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -25,13 +26,23 @@ ARTIFACTS = ROOT / "artifacts"
 EVALUATION = ROOT / "evaluation"
 SNAPSHOT = EVALUATION / "archive.json.gz"
 SEED = 21
-DATES = {"start_date": "2024-01-01", "end_date": "2024-12-31"}
+DATES = {"start_date": "2024-01-01", "end_date": "2026-11-30"}
 BEIJING = ZoneInfo("Asia/Shanghai")
-START = int(datetime(2024, 1, 1, tzinfo=BEIJING).timestamp())
-END = int(datetime(2025, 1, 1, tzinfo=BEIJING).timestamp())
+
+
+def epoch(year, month, day=1):
+    return int(datetime(year, month, day, tzinfo=BEIJING).timestamp())
+
+
+# Train, then choose on validation, then refit on both and score the held-out year.
+START, TRAIN_END, VALIDATION_END, END = epoch(2024, 1), epoch(2025, 9), epoch(2025, 12), epoch(2026, 12)
 HOURS = list(range(START, END, HOUR))
-TRAIN_END = HOURS[int(len(HOURS) * 0.70)]
-VALIDATION_END = HOURS[int(len(HOURS) * 0.85)]
+GAP = 24 * HOUR  # hours dropped between the refit rows and the held-out year
+# Tuned in experiments.py (results/results.json); inputs reduced from 35 to 28 in notebooks/model_training.ipynb.
+BOOSTING = {
+    "max_iter": 1100, "learning_rate": 0.01808431561685683, "max_leaf_nodes": 114, "min_samples_leaf": 17,
+    "l2_regularization": 5.1702579651546685, "max_features": 0.6269781456339298, "loss": "absolute_error",
+}
 
 
 def score(actual, predicted):
@@ -39,18 +50,15 @@ def score(actual, predicted):
     return {"mae": float(mean_absolute_error(actual, predicted)), "rmse": float(mse**0.5), "mse": float(mse)}
 
 
-def predict(model, inputs):
-    return np.maximum(0, model.predict(inputs))
-
-
 def examples(air, weather, start, end):
     rows = []
     for source in range(start, end - HOUR, HOUR):
-        values = features(air, weather, source)
+        values = change_features(air, weather, source)
         target = pm25(air.get(source + HOUR))
         if values is not None and target is not None:
             rows.append((source + HOUR, values, target))
-    if len(rows) < 0.9 * ((end - start) // HOUR - 25):
+    # The weather archive has long gaps in late 2025 (about 45% of September to November is unusable).
+    if len(rows) < 0.5 * ((end - start) // HOUR - 25):
         raise ValueError(f"Too few complete training examples in split starting at {start}")
     times, inputs, targets = zip(*rows)
     return np.asarray(times), np.asarray(inputs), np.asarray(targets)
@@ -62,37 +70,47 @@ def candidates():
         yield "random_forest", {"max_depth": depth, "n_estimators": 80}, RandomForestRegressor(
             n_estimators=80, max_depth=depth, random_state=SEED, n_jobs=1,
         )
+    yield "gradient_boosting", BOOSTING, HistGradientBoostingRegressor(
+        **BOOSTING, early_stopping=False, random_state=SEED,
+    )
+
+
+def train_model(name, model, inputs, targets):
+    if name in CHANGE_MODELS:
+        return model.fit(inputs, targets - inputs[:, 0])
+    return model.fit(inputs[:, :len(FEATURES)], targets)
 
 
 def fit(air, weather):
     _, train_x, train_y = examples(air, weather, START, TRAIN_END)
     _, validation_x, validation_y = examples(air, weather, TRAIN_END, VALIDATION_END)
+    _, refit_x, refit_y = examples(air, weather, START, VALIDATION_END - GAP)
     test_times, test_x, test_y = examples(air, weather, VALIDATION_END, END)
     trials = []
     best = {}
     for name, parameters, model in candidates():
-        model.fit(train_x, train_y)
-        metrics = score(validation_y, predict(model, validation_x))
+        train_model(name, model, train_x, train_y)
+        metrics = score(validation_y, predict(name, model, validation_x))
         trials.append({"model": name, "parameters": parameters, "validation": metrics})
         if name not in best or metrics["mae"] < best[name][0]:
             best[name] = (metrics["mae"], parameters, model)
+    models = {name: train_model(name, best[name][2], refit_x, refit_y) for name in MODELS}
+    columns = {name: predict(name, model, test_x) for name, model in models.items()}
     report = {
         "seed": SEED,
-        "split_rows": {"train": len(train_y), "validation": len(validation_y), "test": len(test_y)},
+        "split_rows": {"train": len(train_y), "validation": len(validation_y), "refit": len(refit_y),
+                       "test": len(test_y)},
         "split_boundaries_utc": [datetime.fromtimestamp(t, UTC).isoformat()
                                  for t in (START, TRAIN_END, VALIDATION_END, END)],
         "persistence": {"validation": score(validation_y, validation_x[:, 0]),
                         "test": score(test_y, test_x[:, 0])},
         "trials": trials,
-        "test": {name: {"parameters": params, **score(test_y, predict(model, test_x))}
-                 for name, (_, params, model) in best.items()},
+        "test": {name: {"parameters": best[name][1], **score(test_y, columns[name])} for name in models},
     }
-    models = {name: model for name, (_, _, model) in best.items()}
-    columns = {name: predict(model, test_x) for name, model in models.items()}
     np.savetxt(EVALUATION / "held-out.csv",
                np.column_stack((test_times, test_y, test_x[:, 0], *columns.values())),
                delimiter=",", header=",".join(("target_epoch", "cams_pm25", "persistence", *columns)),
-               comments="", fmt=("%d", "%.8f", "%.8f", "%.8f", "%.8f"))
+               comments="", fmt=("%d", *("%.8f",) * (2 + len(columns))))
     return models, report
 
 
@@ -103,8 +121,8 @@ def train(snapshot):
         raw = gzip.decompress(snapshot.read_bytes())
     else:
         raw = json.dumps({
-            "air": fetch(AIR_URL, AIR_UNITS, domains=AIR_MODEL, read_timeout=60, **DATES),
-            "weather": fetch(ARCHIVE_URL, WEATHER_UNITS, models=WEATHER_MODEL, read_timeout=60, **DATES),
+            "air": fetch(AIR_URL, AIR_UNITS, domains=AIR_MODEL, read_timeout=180, **DATES),
+            "weather": fetch(ARCHIVE_URL, WEATHER_UNITS, models=WEATHER_MODEL, read_timeout=180, **DATES),
         }, sort_keys=True).encode()
     payload = json.loads(raw)
     air = hourly(payload["air"], AIR_UNITS)
@@ -115,7 +133,7 @@ def train(snapshot):
     model_digest = hashlib.sha256((ARTIFACTS / "model.joblib").read_bytes()).hexdigest()
     report.update(
         model_id=f"{os.getenv('GITHUB_SHA', 'local')[:12]}-{model_digest[:12]}",
-        model_sha256=model_digest, features=FEATURES, weather_model=WEATHER_MODEL, air_model=AIR_MODEL,
+        model_sha256=model_digest, features=CHANGE_FEATURES, weather_model=WEATHER_MODEL, air_model=AIR_MODEL,
         archive_sha256=digest, data_coverage={
             "expected_hours": len(HOURS),
             "air_hours": sum(t in air for t in HOURS),

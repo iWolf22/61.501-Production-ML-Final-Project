@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from math import isfinite
+from math import cos, isfinite, pi, sin
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -22,6 +22,12 @@ WEATHER_UNITS = {
     "wind_speed_10m": "km/h",
 }
 FEATURES = [*AIR_UNITS, *WEATHER_UNITS, "pm25_lag_1h", "pm25_lag_3h", "pm25_lag_24h", "pm25_mean_24h"]
+# Inputs of the gradient boosting model: the base features, one-hour pollutant changes and the Beijing clock.
+CHANGE_FEATURES = [
+    *FEATURES, *(f"{name}_diff_1h" for name in AIR_UNITS),
+    "hour_sin", "hour_cos", "hour_sin2", "hour_cos2", "dow_sin", "dow_cos",
+]
+BEIJING_OFFSET = 8 * HOUR
 AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 ARCHIVE_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
@@ -81,3 +87,16 @@ def features(air, weather, timestamp):
     if len(current) != 12 or any(v is None or not isfinite(v) for v in (*current, *history)):
         return None
     return [*current, history[1], history[3], history[24], sum(history[:24]) / 24]
+
+
+def change_features(air, weather, timestamp):
+    base = features(air, weather, timestamp)
+    previous = air.get(timestamp - HOUR, ())
+    if base is None or len(previous) != len(AIR_UNITS) or any(v is None or not isfinite(v) for v in previous):
+        return None
+    local = datetime.fromtimestamp(timestamp + BEIJING_OFFSET, UTC)
+    day, half_day, week = (2 * pi * local.hour / 24, 4 * pi * local.hour / 24, 2 * pi * local.weekday() / 7)
+    return [
+        *base, *(now - before for now, before in zip(air[timestamp], previous)),
+        sin(day), cos(day), sin(half_day), cos(half_day), sin(week), cos(week),
+    ]

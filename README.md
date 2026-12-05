@@ -6,20 +6,28 @@ We built Beijing Air for 61.501 Production-Ready ML. It predicts how much PM2.5 
 
 ## How the forecast works
 
-Random forest and linear regression get the same inputs for each forecast:
+Random forest and linear regression use the same 16 inputs and predict the PM2.5 level:
 
 - Six air pollution and six weather variables from the current hour.
 - PM2.5 from 1, 3, and 24 hours ago, plus the average over the last 24 hours.
 
-The dashboard shows both next-hour predictions. It also reruns the models for the past 24 completed hours and compares those predictions with CAMS PM2.5 estimates.
+Gradient boosting uses 28 inputs and predicts the change from the current PM2.5: the 16 above, the one-hour change of each pollutant, and the Beijing hour of day and day of week.
 
-We trained on 8,784 hours of Beijing air quality and weather data from 2024. Successful training runs include a copy of the data in the `evaluation` artifact. [Open-Meteo air quality](https://open-meteo.com/en/docs/air-quality-api) · [Open-Meteo weather archive](https://open-meteo.com/en/docs/historical-forecast-api) · [Training runs](https://github.com/iWolf22/61.501-Production-ML-Final-Project/actions/workflows/train-and-release.yml)
+The dashboard shows all three next-hour predictions. It also reruns the models for the past 24 completed hours and compares those predictions with CAMS PM2.5 estimates.
+
+We train on Beijing air quality and weather data from January 2024 to August 2025, choose settings on September to November 2025, refit on both, and test on December 2025 to November 2026. Successful training runs include a copy of the data in the `evaluation` artifact. [Open-Meteo air quality](https://open-meteo.com/en/docs/air-quality-api) · [Open-Meteo weather archive](https://open-meteo.com/en/docs/historical-forecast-api) · [Training runs](https://github.com/iWolf22/61.501-Production-ML-Final-Project/actions/workflows/train-and-release.yml)
+
+## Model development
+
+- [`notebooks/eda_feature_engineering.ipynb`](notebooks/eda_feature_engineering.ipynb) — data exploration and dimensionality of the 35 candidate features.
+- [`notebooks/model_training.ipynb`](notebooks/model_training.ipynb) — dimension reduction across the models in [`backend/experiments.py`](backend/experiments.py).
+- [`notebooks/archive/`](notebooks/archive/) — earlier versions, kept for their saved results.
 
 ## Architecture
 
 - The Next.js dashboard uses Material UI and Tailwind CSS. It sends one request to Flask for the forecast and the replay.
-- Flask fetches hourly inputs from Open-Meteo and runs both models through `POST /inference`.
-- On pushes to `main`, GitHub Actions runs the checks, trains both models, and deploys Flask with the model bundle. Next.js deploys after Flask passes its checks. Both apps run on Vercel. [Workflow](.github/workflows/train-and-release.yml)
+- Flask fetches hourly inputs from Open-Meteo and runs the three models through `POST /inference`.
+- On pushes to `main`, GitHub Actions runs the checks, trains the models, and deploys Flask with the model bundle. Next.js deploys after Flask passes its checks. Both apps run on Vercel. [Workflow](.github/workflows/train-and-release.yml)
 
 ## Repository layout
 

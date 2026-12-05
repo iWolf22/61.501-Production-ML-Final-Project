@@ -6,7 +6,7 @@ import numpy as np
 import requests
 
 from app import MODELS, app
-from open_meteo import HOUR, features
+from open_meteo import CHANGE_FEATURES, HOUR, change_features, features
 
 CURRENT = int(datetime(2026, 12, 1, 16, tzinfo=UTC).timestamp())
 
@@ -47,11 +47,13 @@ class InferenceTests(unittest.TestCase):
         response = self.post(dates)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["model_version"], "test")
-        forest, linear = (response.json["predictions"][name] for name in MODELS)
+        forest, linear, boosting = (response.json["predictions"][name] for name in MODELS)
         self.assertEqual([row["target_time"] for row in forest], dates)
         self.assertEqual([row["target_time"] for row in linear], dates)
         self.assertEqual(forest[0]["predicted_pm25"], 60)
         self.assertEqual(linear[0]["predicted_pm25"], 61)
+        # The change model adds the current PM2.5 to its prediction: (60 + 2) + 60.
+        self.assertEqual(boosting[0]["predicted_pm25"], 122)
         self.assertIsNone(forest[0]["reference_pm25"])
         self.assertEqual(forest[1]["predicted_pm25"], 35)
         self.assertEqual(forest[1]["reference_pm25"], 36)
@@ -80,6 +82,15 @@ class InferenceTests(unittest.TestCase):
         row = result.json["predictions"]["linear_regression"][0]
         self.assertIsNone(row["predicted_pm25"])
         self.assertEqual(row["reference_pm25"], 59)
+
+    def test_change_features_add_differences_and_beijing_clock(self):
+        values = change_features(self.air, self.weather, CURRENT)
+        self.assertEqual(len(values), len(CHANGE_FEATURES))
+        self.assertEqual(values[:16], features(self.air, self.weather, CURRENT))
+        self.assertEqual(values[16:22], [1, 0, 0, 0, 0, 0])
+        # 16:00 UTC on Tuesday 1 December 2026 is midnight on Wednesday in Beijing.
+        np.testing.assert_allclose(
+            values[22:], [0, 1, 0, 1, np.sin(4 * np.pi / 7), np.cos(4 * np.pi / 7)], atol=1e-12)
 
     def test_invalid_requests(self):
         for dates, names in (

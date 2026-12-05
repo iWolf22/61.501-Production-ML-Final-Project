@@ -34,7 +34,7 @@ export function HistoryPanel({ predictions }: { predictions: Predictions }) {
         height={280}
         grid={{ horizontal: true }}
         skipAnimation
-        desc="Hourly comparison of random forest, linear regression, and CAMS reference."
+        desc="Hourly comparison of random forest, linear regression, gradient boosting, and CAMS reference."
       />
       <details>
         <summary className="table-button">Show hourly values and errors</summary>
@@ -44,8 +44,7 @@ export function HistoryPanel({ predictions }: { predictions: Predictions }) {
               <TableRow>
                 <TableCell>Beijing time</TableCell>
                 <TableCell align="right">CAMS reference</TableCell>
-                <TableCell align="right">Random forest (error)</TableCell>
-                <TableCell align="right">Linear regression (error)</TableCell>
+                {MODELS.map(({ id, name }) => <TableCell key={id} align="right">{name} (error)</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>

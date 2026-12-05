@@ -35,10 +35,9 @@ export default async function Page() {
   const historyDates = Array.from({ length: REPLAY_HOURS },
     (_, index) => new Date(hour - (REPLAY_HOURS - index) * HOUR_MS).toISOString());
   const predictions = await infer([...historyDates, target.toISOString()]);
-  const history = predictions && {
-    random_forest: predictions.random_forest.slice(0, REPLAY_HOURS),
-    linear_regression: predictions.linear_regression.slice(0, REPLAY_HOURS),
-  };
+  const history = predictions && Object.fromEntries(
+    MODELS.map(({ id }) => [id, predictions[id].slice(0, REPLAY_HOURS)]),
+  ) as Predictions;
 
   return (
     <>
@@ -61,7 +60,7 @@ export default async function Page() {
             <h2 id="next-forecast">Next-hour forecast</h2>
             <p className="target">{dateTime.format(target)} Beijing time</p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             {MODELS.map(({ id, name }) => {
               const row = predictions?.[id][REPLAY_HOURS];
               const estimate = row?.predicted_pm25 ?? null;
@@ -93,7 +92,7 @@ export default async function Page() {
           </div>
           {history ? (
             <>
-              <div className="metric-grid grid gap-3 sm:grid-cols-2">
+              <div className="metric-grid grid gap-3 sm:grid-cols-3">
                 {MODELS.map(({ id, name, color }) => {
                   const { mae, rmse, count } = score(history[id]);
                   return (
