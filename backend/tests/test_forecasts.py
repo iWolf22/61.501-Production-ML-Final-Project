@@ -1,3 +1,4 @@
+import math
 import unittest
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -6,7 +7,8 @@ import numpy as np
 import requests
 
 from app import MODELS, app
-from open_meteo import HOUR, features
+from forecast_model import ChangeModel
+from open_meteo import FEATURES, HOUR, features
 
 CURRENT = int(datetime(2026, 12, 1, 16, tzinfo=UTC).timestamp())
 
@@ -47,23 +49,23 @@ class InferenceTests(unittest.TestCase):
         response = self.post(dates)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["model_version"], "test")
-        forest, linear = (response.json["predictions"][name] for name in MODELS)
-        self.assertEqual([row["target_time"] for row in forest], dates)
+        boosting, linear = (response.json["predictions"][name] for name in MODELS)
+        self.assertEqual([row["target_time"] for row in boosting], dates)
         self.assertEqual([row["target_time"] for row in linear], dates)
-        self.assertEqual(forest[0]["predicted_pm25"], 60)
+        self.assertEqual(boosting[0]["predicted_pm25"], 60)
         self.assertEqual(linear[0]["predicted_pm25"], 61)
-        self.assertIsNone(forest[0]["reference_pm25"])
-        self.assertEqual(forest[1]["predicted_pm25"], 35)
-        self.assertEqual(forest[1]["reference_pm25"], 36)
-        self.assertTrue(all(row["predicted_pm25"] is not None for row in forest))
+        self.assertIsNone(boosting[0]["reference_pm25"])
+        self.assertEqual(boosting[1]["predicted_pm25"], 35)
+        self.assertEqual(boosting[1]["reference_pm25"], 36)
+        self.assertTrue(all(row["predicted_pm25"] is not None for row in boosting))
 
     def test_missing_lag_preserves_reference_and_other_predictions(self):
         del self.air[CURRENT - 49 * HOUR]
         dates = [iso(CURRENT - 24 * HOUR), iso(CURRENT + HOUR)]
-        forest = self.post(dates).json["predictions"]["random_forest"]
-        self.assertIsNone(forest[0]["predicted_pm25"])
-        self.assertEqual(forest[0]["reference_pm25"], 36)
-        self.assertEqual(forest[1]["predicted_pm25"], 60)
+        boosting = self.post(dates).json["predictions"]["gradient_boosting"]
+        self.assertIsNone(boosting[0]["predicted_pm25"])
+        self.assertEqual(boosting[0]["reference_pm25"], 36)
+        self.assertEqual(boosting[1]["predicted_pm25"], 60)
 
     def test_weather_failure_keeps_available_cams_reference(self):
         def unavailable_weather():
@@ -92,7 +94,33 @@ class InferenceTests(unittest.TestCase):
                 self.assertEqual(self.client.post("/inference", json={"dates": dates, "models": names}).status_code, 400)
 
     def test_shared_features_use_exact_lags(self):
-        values = features(self.air, self.weather, CURRENT)
-        self.assertEqual(values[-4:], [59, 57, 36, 48.5])
+        values = dict(zip(FEATURES, features(self.air, self.weather, CURRENT), strict=True))
+        self.assertEqual([values[name] for name in ("pm25_lag_1h", "pm25_lag_3h", "pm25_lag_24h", "pm25_mean_24h")],
+                         [59, 57, 36, 48.5])
+        self.assertEqual([values[name] for name in ("pm25_lag_2h", "pm25_lag_6h", "pm25_lag_12h", "pm25_mean_6h")],
+                         [58, 54, 48, 57.5])
+        self.assertEqual((values["pm25_min_24h"], values["pm25_max_24h"]), (37, 60))
+        self.assertAlmostEqual(values["pm25_std_24h"], 50 ** 0.5)
+        self.assertEqual(values["pm2_5_diff_1h"], 1)
+        self.assertEqual(values["ozone_diff_1h"], 0)
         del self.air[CURRENT - 2 * HOUR]
         self.assertIsNone(features(self.air, self.weather, CURRENT))
+
+    def test_clock_features_use_beijing_time(self):
+        # CURRENT is Tuesday 1 December 2026 at 16:00 UTC, which is Wednesday at midnight in Beijing.
+        values = dict(zip(FEATURES, features(self.air, self.weather, CURRENT), strict=True))
+        self.assertAlmostEqual(values["hour_sin"], 0)
+        self.assertAlmostEqual(values["hour_cos"], 1)
+        self.assertAlmostEqual(values["dow_sin"], math.sin(2 * math.pi * 2 / 7))
+        self.assertAlmostEqual(values["dow_cos"], math.cos(2 * math.pi * 2 / 7))
+
+    def test_change_model_adds_the_change_to_the_current_value(self):
+        class Constant:
+            def fit(self, inputs, targets):
+                self.change = float(np.mean(targets))
+
+            def predict(self, inputs):
+                return np.full(len(inputs), self.change)
+
+        model = ChangeModel(Constant()).fit([[10, 0], [20, 0]], [13, 23])
+        self.assertEqual(model.predict([[50, 0], [5, 0]]).tolist(), [53, 8])

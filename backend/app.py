@@ -13,7 +13,7 @@ from flask import Flask, request
 from open_meteo import AIR_MODEL, FEATURES, HOUR, WEATHER_MODEL, features, hour_start, pm25, recent_air, recent_weather
 
 ARTIFACTS = Path(__file__).with_name("artifacts")
-MODELS = ("random_forest", "linear_regression")
+MODELS = ("gradient_boosting", "linear_regression")
 REPLAY_HOURS = 24
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 8_192

@@ -33,7 +33,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from open_meteo import (
-    AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, FEATURES, HOUR, WEATHER_MODEL,
+    AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, BASE_FEATURES, HOUR, WEATHER_MODEL,
     WEATHER_UNITS, fetch, hourly,
 )
 
@@ -61,7 +61,7 @@ FOLD_EDGES = [int(edge) // HOUR * HOUR for edge in np.linspace(CV_START, TEST_ST
 RAW = [*AIR_UNITS, *WEATHER_UNITS]
 POLLUTANTS = list(AIR_UNITS)
 GROUPS = {
-    "base": FEATURES,
+    "base": BASE_FEATURES,
     "clock": ["hour_sin", "hour_cos", "hour_sin2", "hour_cos2", "dow_sin", "dow_cos"],
     "season": ["doy_sin", "doy_cos"],
     "lags": ["pm25_lag_2h", "pm25_lag_6h", "pm25_lag_12h", "pm25_mean_6h",

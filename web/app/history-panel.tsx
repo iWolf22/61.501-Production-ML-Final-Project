@@ -5,7 +5,7 @@ import { LineChart } from "@mui/x-charts/LineChart";
 import { absoluteError, clock, dateTime, MODELS, UNIT, value, type Predictions } from "./forecast";
 
 export function HistoryPanel({ predictions }: { predictions: Predictions }) {
-  const rows = predictions.random_forest;
+  const rows = predictions.gradient_boosting;
   const times = rows.map(({ target_time }) => target_time);
   const series = [
     { label: "CAMS reference", color: "#627671", data: rows.map((row) => row.reference_pm25) },
@@ -34,7 +34,7 @@ export function HistoryPanel({ predictions }: { predictions: Predictions }) {
         height={280}
         grid={{ horizontal: true }}
         skipAnimation
-        desc="Hourly comparison of random forest, linear regression, and CAMS reference."
+        desc="Hourly comparison of gradient boosting, linear regression, and CAMS reference."
       />
       <details>
         <summary className="table-button">Show hourly values and errors</summary>
@@ -44,7 +44,7 @@ export function HistoryPanel({ predictions }: { predictions: Predictions }) {
               <TableRow>
                 <TableCell>Beijing time</TableCell>
                 <TableCell align="right">CAMS reference</TableCell>
-                <TableCell align="right">Random forest (error)</TableCell>
+                <TableCell align="right">Gradient boosting (error)</TableCell>
                 <TableCell align="right">Linear regression (error)</TableCell>
               </TableRow>
             </TableHead>

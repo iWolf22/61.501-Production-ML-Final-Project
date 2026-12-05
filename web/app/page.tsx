@@ -36,7 +36,7 @@ export default async function Page() {
     (_, index) => new Date(hour - (REPLAY_HOURS - index) * HOUR_MS).toISOString());
   const predictions = await infer([...historyDates, target.toISOString()]);
   const history = predictions && {
-    random_forest: predictions.random_forest.slice(0, REPLAY_HOURS),
+    gradient_boosting: predictions.gradient_boosting.slice(0, REPLAY_HOURS),
     linear_regression: predictions.linear_regression.slice(0, REPLAY_HOURS),
   };
 
@@ -82,7 +82,7 @@ export default async function Page() {
             })}
           </div>
           <p className="issue-time">
-            {predictions ? `Current-hour CAMS PM2.5: ${value(predictions.random_forest[REPLAY_HOURS].input_pm25)} ${UNIT}`
+            {predictions ? `Current-hour CAMS PM2.5: ${value(predictions.gradient_boosting[REPLAY_HOURS].input_pm25)} ${UNIT}`
               : "The forecast service is temporarily unavailable."}
           </p>
         </section>

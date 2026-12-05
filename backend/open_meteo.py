@@ -1,5 +1,6 @@
 from datetime import UTC, datetime
-from math import isfinite
+from math import cos, isfinite, pi, sin
+from statistics import stdev
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -21,7 +22,13 @@ WEATHER_UNITS = {
     "wind_direction_10m": "°",
     "wind_speed_10m": "km/h",
 }
-FEATURES = [*AIR_UNITS, *WEATHER_UNITS, "pm25_lag_1h", "pm25_lag_3h", "pm25_lag_24h", "pm25_mean_24h"]
+BASE_FEATURES = [*AIR_UNITS, *WEATHER_UNITS, "pm25_lag_1h", "pm25_lag_3h", "pm25_lag_24h", "pm25_mean_24h"]
+FEATURES = [
+    *BASE_FEATURES,
+    *(f"{name}_diff_1h" for name in AIR_UNITS),
+    "hour_sin", "hour_cos", "hour_sin2", "hour_cos2", "dow_sin", "dow_cos",
+    "pm25_lag_2h", "pm25_lag_6h", "pm25_lag_12h", "pm25_mean_6h", "pm25_std_24h", "pm25_min_24h", "pm25_max_24h",
+]
 AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 ARCHIVE_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
@@ -76,8 +83,20 @@ def pm25(row):
 
 
 def features(air, weather, timestamp):
+    """Model inputs for the hour at `timestamp`, in FEATURES order, or None if anything is missing."""
     current = (*air.get(timestamp, ()), *weather.get(timestamp, ()))
+    previous = air.get(timestamp - HOUR, ())
     history = [pm25(air.get(timestamp - offset * HOUR)) for offset in range(25)]
-    if len(current) != 12 or any(v is None or not isfinite(v) for v in (*current, *history)):
+    if (len(current) != 12 or len(previous) != 6
+            or any(v is None or not isfinite(v) for v in (*current, *previous, *history))):
         return None
-    return [*current, history[1], history[3], history[24], sum(history[:24]) / 24]
+    day = history[:24]
+    local = timestamp + 8 * HOUR  # Beijing has no daylight saving time
+    hour = 2 * pi * (local // HOUR % 24) / 24
+    weekday = 2 * pi * ((local // (24 * HOUR) + 3) % 7) / 7  # Monday is 0
+    return [
+        *current, history[1], history[3], history[24], sum(day) / 24,
+        *(now - before for now, before in zip(current[:6], previous)),
+        sin(hour), cos(hour), sin(2 * hour), cos(2 * hour), sin(weekday), cos(weekday),
+        history[2], history[6], history[12], sum(history[:6]) / 6, stdev(day), min(day), max(day),
+    ]
