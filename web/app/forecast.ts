@@ -1,5 +1,5 @@
 export const MODELS = [
-  { id: "random_forest", name: "Random forest", color: "#008578" },
+  { id: "random_forest", name: "Random forest", color: "#008a73" },
   { id: "linear_regression", name: "Linear regression", color: "#7352a3" },
   { id: "boosted_ensemble", name: "Boosted ensemble", color: "#b4541e" },
 ] as const;

@@ -19,6 +19,8 @@ The boosted ensemble averages gradient boosting and extra trees. It predicts the
 - The weather forecast for the target hour.
 - Beijing hour of day, day of week, and day of year.
 
+A second tab, **Training & evaluation**, shows the data splits, validation scores, held-out errors by month and pollution level, and the dimension-reduction results.
+
 The dashboard shows all three next-hour predictions, each model's error on a held-out year, and a rerun of the past 24 completed hours against CAMS PM2.5 estimates.
 
 We train on Beijing air quality and weather data from January 2024 to August 2025, choose settings on September to November 2025, refit on both, and test on December 2025 to November 2026. Successful training runs include a copy of the data in the `evaluation` artifact. [Open-Meteo air quality](https://open-meteo.com/en/docs/air-quality-api) · [Open-Meteo weather archive](https://open-meteo.com/en/docs/historical-forecast-api) · [Training runs](https://github.com/iWolf22/61.501-Production-ML-Final-Project/actions/workflows/train-and-release.yml)

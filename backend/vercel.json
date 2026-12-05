@@ -5,7 +5,7 @@
     "app.py": {
       "maxDuration": 60,
       "includeFiles": "artifacts/**",
-      "excludeFiles": "{tests/**,evaluation/**,results/**,experiments.py,improve.py,requirements-experiments.txt,train.py,plot.py,requirements-train.txt}"
+      "excludeFiles": "{tests/**,evaluation/**,results/**,experiments.py,improve.py,report.py,requirements-experiments.txt,train.py,plot.py,requirements-train.txt}"
     }
   },
   "git": {"deploymentEnabled": false}

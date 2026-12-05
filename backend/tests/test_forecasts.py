@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -7,6 +8,7 @@ import requests
 
 from app import MODELS, app
 from open_meteo import CHANGE_FEATURES, HOUR, change_features, features
+from report import breakdown
 
 CURRENT = int(datetime(2026, 12, 1, 16, tzinfo=UTC).timestamp())
 
@@ -100,6 +102,22 @@ class InferenceTests(unittest.TestCase):
         values = dict(zip(CHANGE_FEATURES, change_features(self.air, self.weather, CURRENT)))
         self.assertEqual(values["temperature_2m_next"], 20)
         self.assertAlmostEqual(values["wind_u_next"], -12)
+
+    def test_evaluation_report_is_served_or_reported_unavailable(self):
+        report = {key: 1 for key in (
+            "model_id", "seed", "split_rows", "split_boundaries_utc", "data_coverage", "trials", "test",
+            "persistence", "evaluation", "research")}
+        with patch("app.artifact"), patch("app.Path.read_text", return_value=json.dumps({**report, "extra": 2})):
+            self.assertEqual(self.client.get("/evaluation").json, report)
+        with patch("app.artifact", side_effect=OSError()):
+            self.assertEqual(self.client.get("/evaluation").status_code, 503)
+
+    def test_breakdown_counts_sharp_rises(self):
+        times = np.array([CURRENT, CURRENT + HOUR])
+        result = breakdown(times, np.array([40.0, 100.0]), np.array([40.0, 50.0]), {"model": np.array([60.0, 90.0])})
+        self.assertEqual(result["spike_hours"], 1)
+        self.assertEqual(result["spikes"]["model"], {"recall": 1.0, "precision": 0.5})
+        self.assertEqual([row["mae"]["model"] for row in result["by_level"]], [20.0, 10.0])
 
     def test_invalid_requests(self):
         for dates, names in (

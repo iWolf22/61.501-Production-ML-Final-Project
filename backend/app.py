@@ -58,6 +58,19 @@ def read_source(fetch_source):
         return {}
 
 
+@app.get("/evaluation")
+def evaluation():
+    try:
+        artifact()  # refuses a report that does not belong to the loaded models
+        report = json.loads((ARTIFACTS / "metrics.json").read_text())
+        return {key: report[key] for key in (
+            "model_id", "seed", "split_rows", "split_boundaries_utc", "data_coverage", "trials", "test",
+            "persistence", "evaluation", "research")}
+    except (OSError, ValueError, KeyError, EOFError):
+        app.logger.exception("Evaluation report could not be loaded")
+        return {"error": "Evaluation report unavailable"}, 503
+
+
 @app.post("/inference")
 def inference():
     body = request.get_json(silent=True)

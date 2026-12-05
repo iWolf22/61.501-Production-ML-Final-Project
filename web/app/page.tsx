@@ -1,7 +1,8 @@
 import { Chip } from "@mui/material";
 import { AccuracyPanel } from "./accuracy-panel";
+import { callApi } from "./api";
 import { HistoryPanel } from "./history-panel";
-import { RefreshButton } from "./refresh-button";
+import { SiteHeader } from "./site-header";
 import { dateTime, HOUR_MS, MODELS, mostAccurate, score, UNIT, value, type HeldOut, type Predictions } from "./forecast";
 
 export const dynamic = "force-dynamic";
@@ -9,25 +10,10 @@ export const maxDuration = 60;
 const REPLAY_HOURS = 24;
 
 async function infer(dates: string[]): Promise<{ predictions: Predictions; heldOut?: HeldOut } | null> {
-  const url = process.env.FLASK_API_URL;
-  if (!url) return null;
-  const headers = new Headers({ "Content-Type": "application/json" });
-  const bypass = process.env.FLASK_PROTECTION_BYPASS;
-  if (bypass) headers.set("x-vercel-protection-bypass", bypass);
-  try {
-    const response = await fetch(new URL("/inference", url), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ dates, models: MODELS.map(({ id }) => id) }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(40_000),
-    });
-    if (!response.ok) return null;
-    const { predictions, held_out: heldOut } = await response.json();
-    return MODELS.every(({ id }) => predictions?.[id]?.length === dates.length) ? { predictions, heldOut } : null;
-  } catch {
-    return null;
-  }
+  const result = await callApi("/inference", { dates, models: MODELS.map(({ id }) => id) });
+  const predictions = result?.predictions;
+  return MODELS.every(({ id }) => predictions?.[id]?.length === dates.length)
+    ? { predictions, heldOut: result.held_out } : null;
 }
 
 export default async function Page() {
@@ -45,12 +31,7 @@ export default async function Page() {
 
   return (
     <>
-      <header className="site-header">
-        <div className="shell flex items-center justify-between gap-4">
-          <span className="wordmark"><i aria-hidden="true"><b /><b /><b /></i>Beijing Air</span>
-          <RefreshButton />
-        </div>
-      </header>
+      <SiteHeader current="/" />
       <main className="shell">
         <div className="intro flex flex-wrap items-end justify-between gap-3">
           <div>

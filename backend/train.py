@@ -20,6 +20,7 @@ from open_meteo import (
     AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, CHANGE_FEATURES, FEATURES, HOUR, WEATHER_MODEL,
     WEATHER_UNITS, change_features, fetch, hourly, pm25,
 )
+from report import breakdown, research
 
 ROOT = Path(__file__).resolve().parent
 ARTIFACTS = ROOT / "artifacts"
@@ -109,11 +110,18 @@ def fit(air, weather):
         "trials": trials,
         "test": {name: {"parameters": best[name][1], **score(test_y, columns[name])} for name in models},
     }
+    report["evaluation"] = breakdown(test_times, test_y, test_x[:, 0], columns)
+    report["research"] = research()
     np.savetxt(EVALUATION / "held-out.csv",
                np.column_stack((test_times, test_y, test_x[:, 0], *columns.values())),
                delimiter=",", header=",".join(("target_epoch", "cams_pm25", "persistence", *columns)),
                comments="", fmt=("%d", *("%.8f",) * (2 + len(columns))))
     return models, report
+
+
+def complete(row):
+    """True when an hour has a row and none of its readings is missing."""
+    return row is not None and all(v is not None and np.isfinite(v) for v in row)
 
 
 def train(snapshot):
@@ -138,10 +146,9 @@ def train(snapshot):
         model_sha256=model_digest, features=CHANGE_FEATURES, weather_model=WEATHER_MODEL, air_model=AIR_MODEL,
         archive_sha256=digest, data_coverage={
             "expected_hours": len(HOURS),
-            "air_hours": sum(t in air for t in HOURS),
-            "weather_hours": sum(t in weather for t in HOURS),
-            "complete_hours": sum(all(v is not None and np.isfinite(v) for v in (*air[t], *weather[t]))
-                                  for t in HOURS if t in air and t in weather),
+            "air_hours": sum(complete(air.get(t)) for t in HOURS),
+            "weather_hours": sum(complete(weather.get(t)) for t in HOURS),
+            "complete_hours": sum(complete(air.get(t)) and complete(weather.get(t)) for t in HOURS),
         },
     )
     SNAPSHOT.write_bytes(gzip.compress(raw, mtime=0))

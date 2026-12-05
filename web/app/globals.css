@@ -10,6 +10,10 @@
 button:focus-visible, a:focus-visible { outline: 2px solid #147b6c; outline-offset: 3px; }
 .shell { width: min(1120px, 100% - 3rem); margin-inline: auto; }
 .site-header { padding-block: 1rem; background: #fff; border-bottom: 1px solid #dce8e1; }
+.site-header:has(.tabs) { padding-bottom: 0; }
+.tabs { display: flex; gap: 1.5rem; margin-top: .8rem; }
+.tabs a { padding-block: .55rem .65rem; border-bottom: 3px solid transparent; color: #4e6860; font-weight: 650; }
+.tabs a[aria-current="page"] { border-color: #0c6356; color: #172d29; }
 .wordmark { display: flex; align-items: center; gap: .65rem; font-size: 1.12rem; font-weight: 750; }
 .wordmark i {
   display: flex; flex-direction: column; gap: 3px; justify-content: center; align-items: center;
