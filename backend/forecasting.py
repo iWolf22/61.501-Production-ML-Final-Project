@@ -2,20 +2,15 @@ import numpy as np
 
 from open_meteo import FEATURES
 
-MODELS = ("random_forest", "linear_regression", "gradient_boosting", "tuned_random_forest", "lightgbm",
-          "boosted_ensemble")
-# The tuned models from experiments.py use the first 28 CHANGE_FEATURES, the ensemble all of them.
-# These all predict the one-hour change. The others see FEATURES and predict the level.
-TUNED_INPUTS = 28
-CHANGE_INPUTS = {"gradient_boosting": TUNED_INPUTS, "tuned_random_forest": TUNED_INPUTS, "lightgbm": TUNED_INPUTS,
-                 "boosted_ensemble": None}
+MODELS = ("random_forest", "linear_regression", "gradient_boosting")
+# Models listed here use that many of the first CHANGE_FEATURES and predict the one-hour change.
+# The others see FEATURES and predict the level.
+CHANGE_INPUTS = {"gradient_boosting": 28}
 CHANGE_MODELS = tuple(CHANGE_INPUTS)
-# Saved in its own file: it needs a system library (OpenMP) that some hosts lack.
-OPTIONAL_MODELS = ("lightgbm",)
 
 
 def model_inputs(name, inputs):
-    return inputs[:, :CHANGE_INPUTS[name]] if name in CHANGE_INPUTS else inputs[:, :len(FEATURES)]
+    return inputs[:, :CHANGE_INPUTS.get(name, len(FEATURES))]
 
 
 def predict(name, model, inputs):
