@@ -155,3 +155,7 @@ Merging to `main` deploys to production, so this should go through a branch and 
 - Weighted and stacked mixes of the dashboard models do not beat the ensemble; linear regression gets no weight.
 - Added F1 for sharp rises and high-pollution hours, per-chart model selection, and PM2.5 bands with activity guidance.
 - Open risk before merging: the Vercel function size and LightGBM's system library are untested.
+
+## 9. Three-model deployment
+
+The six-model API exceeded Vercel's size limit. Production serves linear regression, random forest and gradient boosting. LightGBM, the tuned random forest and the boosted ensemble remain as experiments.

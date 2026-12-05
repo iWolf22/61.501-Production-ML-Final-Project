@@ -153,12 +153,12 @@ export function Evaluation({ report }: { report: Report }) {
         <Events label="Detection of high-pollution hours" models={SERIES} scores={evaluation.high} />
       </Section>
 
-      <Section title="How the boosted ensemble improved" note="Cross-validated MAE on 2025 folds, from backend/improve.py.">
+      <Section title="Experiment: a boosted ensemble (not served)" note="Cross-validated MAE on 2025 folds, from backend/improve.py.">
         <Data label="Improvement steps" head={["Step", `MAE (${UNIT})`]}
           rows={research.steps.map(({ step, mae }) => [step, mae.toFixed(2)])} />
       </Section>
 
-      <Section title="Does dropping inputs help the ensemble?"
+      <Section title="Experiment: does dropping inputs help the ensemble?"
         note="No: the best reduced sets differ from all 52 inputs by less than 0.5%. Cross-validated MAE.">
         <Data label="Reducing the 52 inputs" head={["Inputs kept", "Count", "Gradient boosting", "Ensemble"]}
           rows={research.fewer.map(({ method, inputs, boosting, ensemble }) => [

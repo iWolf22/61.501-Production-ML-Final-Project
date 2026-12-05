@@ -26,7 +26,7 @@ export default async function Page() {
   const predictions = result?.predictions;
   const heldOut = result?.heldOut?.models ? result.heldOut : undefined;
   const best = heldOut && mostAccurate(heldOut);
-  const guide = MODELS.find(({ id }) => id === (best ?? "boosted_ensemble"));
+  const guide = MODELS.find(({ id }) => id === (best ?? "gradient_boosting"));
   const guideValue = guide && predictions?.[guide.id][REPLAY_HOURS].predicted_pm25;
   const history = predictions && Object.fromEntries(
     MODELS.map(({ id }) => [id, predictions[id].slice(0, REPLAY_HOURS)]),

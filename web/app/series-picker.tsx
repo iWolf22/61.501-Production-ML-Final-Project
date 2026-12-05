@@ -6,8 +6,7 @@ import { MODELS } from "./forecast";
 
 type Option = { id: string; name: string; color: string };
 
-// Six lines at once are hard to read, so charts start with a few and let the reader choose.
-const DEFAULT = ["boosted_ensemble", "lightgbm", "random_forest"];
+const DEFAULT: string[] = MODELS.map(({ id }) => id);
 
 export function useSeries(reference?: Option) {
   const options: readonly Option[] = reference ? [reference, ...MODELS] : MODELS;

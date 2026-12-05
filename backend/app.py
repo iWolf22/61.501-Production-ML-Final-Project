@@ -9,7 +9,7 @@ import joblib
 import requests
 from flask import Flask, request
 
-from forecasting import CHANGE_MODELS, MODELS, OPTIONAL_MODELS, predict
+from forecasting import CHANGE_MODELS, MODELS, predict
 from open_meteo import (
     AIR_MODEL, CHANGE_FEATURES, HOUR, WEATHER_MODEL, change_features, features, hour_start, pm25,
     recent_air, recent_weather,
@@ -30,17 +30,8 @@ def artifact():
     if hashlib.sha256(model_path.read_bytes()).hexdigest() != report["model_sha256"]:
         raise ValueError("Model and metrics are from different training runs")
     models = joblib.load(model_path)
-    if set(models) != set(MODELS) - set(OPTIONAL_MODELS):
+    if set(models) != set(MODELS):
         raise ValueError("The model artifact contains an unexpected set of models")
-    for name in OPTIONAL_MODELS:
-        # A missing library must not take the other models down; this one then shows as unavailable.
-        try:
-            path = ARTIFACTS / f"{name}.joblib"
-            if hashlib.sha256(path.read_bytes()).hexdigest() != report["optional_sha256"][name]:
-                raise ValueError("Model and metrics are from different training runs")
-            models[name] = joblib.load(path)
-        except (ImportError, OSError, ValueError, KeyError, EOFError):
-            app.logger.exception("Optional model %s could not be loaded", name)
     held_out = {
         "start": report["split_boundaries_utc"][2], "end": report["split_boundaries_utc"][3],
         "models": {name: {key: scores[key] for key in ("mae", "rmse")}
@@ -120,9 +111,6 @@ def inference():
 
     predictions = {}
     for name in names:
-        if name not in models:
-            predictions[name] = [{**row, "predicted_pm25": None} for row in rows]
-            continue
         build = change_features if name in CHANGE_MODELS else features
         inputs = {index: build(air, weather, source) for index, source in enumerate(sources) if source is not None}
         inputs = {index: values for index, values in inputs.items() if values is not None}

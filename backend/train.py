@@ -9,14 +9,13 @@ from zoneinfo import ZoneInfo
 
 import joblib
 import numpy as np
-from lightgbm import LGBMRegressor
-from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor, VotingRegressor
+from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from forecasting import CHANGE_MODELS, MODELS, OPTIONAL_MODELS, model_inputs, predict
+from forecasting import CHANGE_MODELS, MODELS, model_inputs, predict
 from open_meteo import (
     AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, CHANGE_FEATURES, HOUR, WEATHER_MODEL,
     WEATHER_UNITS, change_features, fetch, hourly, pm25,
@@ -40,15 +39,8 @@ def epoch(year, month, day=1):
 START, TRAIN_END, VALIDATION_END, END = epoch(2024, 1), epoch(2025, 9), epoch(2025, 12), epoch(2026, 12)
 HOURS = list(range(START, END, HOUR))
 GAP = 24 * HOUR  # hours dropped between the refit rows and the held-out year
-# The boosted ensemble averages these two. Settings and inputs come from cross-validation in improve.py.
-BOOSTING = {
-    "max_iter": 1300, "learning_rate": 0.0238384558247644, "max_leaf_nodes": 112, "min_samples_leaf": 25,
-    "l2_regularization": 1.386619773542822, "max_features": 0.6400552316797415, "loss": "absolute_error",
-}
 # Tuned in experiments.py (results/results.json).
-TUNED = {name: entry["best"]["parameters"] for name, entry in
-         json.loads((Path(__file__).resolve().parent / "results" / "results.json").read_text())["tune"].items()}
-TREES = {"n_estimators": 100, "min_samples_leaf": 3, "max_features": 0.8}
+BOOSTING = json.loads((ROOT / "results" / "results.json").read_text())["tune"]["hist_gradient_boosting"]["best"]["parameters"]
 
 
 def score(actual, predicted):
@@ -76,17 +68,9 @@ def candidates():
         yield "random_forest", {"max_depth": depth, "n_estimators": 80}, RandomForestRegressor(
             n_estimators=80, max_depth=depth, random_state=SEED, n_jobs=1,
         )
-    yield "gradient_boosting", TUNED["hist_gradient_boosting"], HistGradientBoostingRegressor(
-        **TUNED["hist_gradient_boosting"], early_stopping=False, random_state=SEED,
+    yield "gradient_boosting", BOOSTING, HistGradientBoostingRegressor(
+        **BOOSTING, early_stopping=False, random_state=SEED,
     )
-    # 100 trees instead of the tuned 400: 0.3% higher cross-validated error for a model a quarter of the size.
-    forest = {**TUNED["random_forest"], "n_estimators": 100}
-    yield "tuned_random_forest", forest, RandomForestRegressor(**forest, random_state=SEED, n_jobs=-1)
-    yield "lightgbm", TUNED["lightgbm"], LGBMRegressor(**TUNED["lightgbm"], random_state=SEED, verbose=-1)
-    yield "boosted_ensemble", {"gradient_boosting": BOOSTING, "extra_trees": TREES}, VotingRegressor([
-        ("gradient_boosting", HistGradientBoostingRegressor(**BOOSTING, early_stopping=False, random_state=SEED)),
-        ("extra_trees", ExtraTreesRegressor(**TREES, random_state=SEED, n_jobs=1)),
-    ])
 
 
 def train_model(name, model, inputs, targets):
@@ -107,7 +91,6 @@ def fit(air, weather):
         if name not in best or metrics["mae"] < best[name][0]:
             best[name] = (metrics["mae"], parameters, model)
     models = {name: train_model(name, best[name][2], refit_x, refit_y) for name in MODELS}
-    models["tuned_random_forest"].n_jobs = 1  # one thread when serving
     columns = {name: predict(name, model, test_x) for name, model in models.items()}
     report = {
         "seed": SEED,
@@ -149,15 +132,12 @@ def train(snapshot):
     weather = hourly(payload["weather"], WEATHER_UNITS)
     models, report = fit(air, weather)
     digest = hashlib.sha256(raw).hexdigest()
-    joblib.dump({n: m for n, m in models.items() if n not in OPTIONAL_MODELS}, ARTIFACTS / "model.joblib", compress=3)
+    # The whole API bundle must stay under Vercel's size limit, so the models are compressed hard.
+    joblib.dump(models, ARTIFACTS / "model.joblib", compress=("xz", 3))
     model_digest = hashlib.sha256((ARTIFACTS / "model.joblib").read_bytes()).hexdigest()
-    optional = {}
-    for name in OPTIONAL_MODELS:
-        joblib.dump(models[name], ARTIFACTS / f"{name}.joblib", compress=3)
-        optional[name] = hashlib.sha256((ARTIFACTS / f"{name}.joblib").read_bytes()).hexdigest()
     report.update(
         model_id=f"{os.getenv('GITHUB_SHA', 'local')[:12]}-{model_digest[:12]}",
-        model_sha256=model_digest, optional_sha256=optional, features=CHANGE_FEATURES, weather_model=WEATHER_MODEL, air_model=AIR_MODEL,
+        model_sha256=model_digest, features=CHANGE_FEATURES, weather_model=WEATHER_MODEL, air_model=AIR_MODEL,
         archive_sha256=digest, data_coverage={
             "expected_hours": len(HOURS),
             "air_hours": sum(complete(air.get(t)) for t in HOURS),

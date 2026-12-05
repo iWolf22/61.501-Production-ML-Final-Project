@@ -64,7 +64,7 @@ def research():
              ("Current weather dropped", "without current weather"), ("Top 30 by boosting gain", "boosting gain, top 30"),
              ("Top 20 by lasso", "lasso, top 20"), ("One-hour changes dropped", "without one-hour changes"))
     mixes = (("Gradient boosting alone", "gradient boosting"),
-             ("Boosted ensemble (deployed)", "current ensemble (gradient boosting + extra trees)"),
+             ("Boosted ensemble", "current ensemble (gradient boosting + extra trees)"),
              ("Equal mix: linear, random forest, boosting", "average: the three dashboard types"),
              ("Weighted mix of those three", "weighted: the three dashboard types"),
              ("Stacked mix of those three", "stacking: the three dashboard types"),
