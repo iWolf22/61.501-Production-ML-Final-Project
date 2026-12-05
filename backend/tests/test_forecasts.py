@@ -49,13 +49,13 @@ class InferenceTests(unittest.TestCase):
         response = self.post(dates)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["model_version"], "test")
-        forest, linear, ensemble = (response.json["predictions"][name] for name in MODELS)
+        forest, linear, *_, ensemble = (response.json["predictions"][name] for name in MODELS)
         self.assertEqual([row["target_time"] for row in forest], dates)
         self.assertEqual([row["target_time"] for row in linear], dates)
         self.assertEqual(forest[0]["predicted_pm25"], 60)
         self.assertEqual(linear[0]["predicted_pm25"], 61)
         # The change model adds the current PM2.5 to its prediction: (60 + 2) + 60.
-        self.assertEqual(ensemble[0]["predicted_pm25"], 122)
+        self.assertEqual(ensemble[0]["predicted_pm25"], 60 + 5 + 60)
         self.assertIsNone(forest[0]["reference_pm25"])
         self.assertEqual(forest[1]["predicted_pm25"], 35)
         self.assertEqual(forest[1]["reference_pm25"], 36)
@@ -116,8 +116,21 @@ class InferenceTests(unittest.TestCase):
         times = np.array([CURRENT, CURRENT + HOUR])
         result = breakdown(times, np.array([40.0, 100.0]), np.array([40.0, 50.0]), {"model": np.array([60.0, 90.0])})
         self.assertEqual(result["spike_hours"], 1)
-        self.assertEqual(result["spikes"]["model"], {"recall": 1.0, "precision": 0.5})
+        self.assertEqual(result["spikes"]["model"], {"recall": 1.0, "precision": 0.5, "f1": 2 / 3})
+        self.assertEqual(result["high"]["model"], {"recall": 1.0, "precision": 1.0, "f1": 1.0})
         self.assertEqual([row["mae"]["model"] for row in result["by_level"]], [20.0, 10.0])
+
+    def test_missing_optional_model_leaves_the_others_working(self):
+        models = {name: OffsetModel(0) for name in MODELS if name != "lightgbm"}
+        with (
+            patch("app.hour_start", return_value=CURRENT),
+            patch("app.artifact", return_value=(models, "test", {})),
+            patch("app.recent_air", return_value=self.air),
+            patch("app.recent_weather", return_value=self.weather),
+        ):
+            result = self.client.post("/inference", json={"dates": [iso(CURRENT)], "models": list(MODELS)})
+        self.assertIsNone(result.json["predictions"]["lightgbm"][0]["predicted_pm25"])
+        self.assertIsNotNone(result.json["predictions"]["gradient_boosting"][0]["predicted_pm25"])
 
     def test_invalid_requests(self):
         for dates, names in (

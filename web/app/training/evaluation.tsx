@@ -4,9 +4,12 @@ import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from
 import { BarChart } from "@mui/x-charts/BarChart";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { MODELS, UNIT, value, type HeldOut } from "../forecast";
+import { useSeries } from "../series-picker";
 
 type Id = keyof HeldOut["models"];
 type Errors = Record<Id, number>;
+
+type Detection = { recall: number; precision: number | null; f1: number | null };
 
 export type Report = {
   model_id: string;
@@ -21,11 +24,15 @@ export type Report = {
     by_month: { month: string; hours: number; mae: Errors }[];
     by_level: { level: string; hours: number; mae: Errors }[];
     spike_hours: number;
-    spikes: Record<Id, { recall: number; precision: number | null }>;
+    spikes: Record<Id, Detection>;
+    high_hours: number;
+    high: Record<Id, Detection>;
   };
   research: {
     reduction: { models: string[]; rows: { method: string; mae: number[] }[] };
     steps: { step: string; mae: number }[];
+    fewer: { method: string; inputs: number; boosting: number; ensemble: number }[];
+    mixes: { method: string; mae: number; weights: Record<string, number> | null }[];
   };
 };
 
@@ -67,12 +74,23 @@ function Data({ label, head, rows }: { label: string; head: string[]; rows: (str
   );
 }
 
+function Events({ label, models, scores }: {
+  label: string; models: readonly { id: Id; name: string }[]; scores: Record<Id, Detection>;
+}) {
+  return <Data label={label} head={["Model", "F1", "Events caught", "Warnings that were right"]}
+    rows={models.map(({ id, name }) => [
+      name, scores[id].f1?.toFixed(2) ?? "—", percent(scores[id].recall), percent(scores[id].precision)])} />;
+}
+
 export function Evaluation({ report }: { report: Report }) {
   const { split_rows: rows, split_boundaries_utc: edges, data_coverage: coverage, evaluation, research } = report;
+  const reference = SERIES[SERIES.length - 1];
+  const byMonth = useSeries(reference);
+  const byLevel = useSeries(reference);
   const period = (from: string, to: string) =>
     `${day.format(new Date(from))} to ${day.format(new Date(new Date(to).getTime() - 1))}`;
   const monthRows = evaluation.by_month.map((row) => ({ label: month.format(new Date(`${row.month}-01T00:00:00Z`)), ...row }));
-  const series = (data: { mae: Errors }[]) => SERIES.map(({ id, name, color }) => ({
+  const series = (data: { mae: Errors }[], shown: (id: string) => boolean) => SERIES.filter(({ id }) => shown(id)).map(({ id, name, color }) => ({
     id, label: name, color, data: data.map((row) => row.mae[id]), valueFormatter: error,
   }));
 
@@ -103,8 +121,9 @@ export function Evaluation({ report }: { report: Report }) {
       </Section>
 
       <Section title="Held-out error by month" note="Mean absolute error. Lower is better.">
+        {byMonth.picker}
         <LineChart height={300} skipAnimation grid={{ horizontal: true }}
-          series={series(monthRows).map((line) => ({ ...line, curve: "linear" as const }))}
+          series={series(monthRows, byMonth.shown).map((line) => ({ ...line, curve: "linear" as const }))}
           xAxis={[{ scaleType: "point", data: monthRows.map((row) => row.label) }]} yAxis={[{ min: 0, width: 40 }]}
           desc="Monthly mean absolute error of each model on the held-out year." />
         <details>
@@ -115,22 +134,42 @@ export function Evaluation({ report }: { report: Report }) {
       </Section>
 
       <Section title="Held-out error by pollution level" note={`Grouped by the actual PM2.5 in ${UNIT}.`}>
+        {byLevel.picker}
         <BarChart height={300} skipAnimation grid={{ horizontal: true }} borderRadius={4}
-          series={series(evaluation.by_level)}
+          series={series(evaluation.by_level, byLevel.shown)}
           xAxis={[{ scaleType: "band", data: evaluation.by_level.map((row) => row.level) }]} yAxis={[{ min: 0, width: 40 }]}
           desc="Mean absolute error of each model by actual pollution level." />
         <Data label="Error by pollution level" head={["PM2.5 level", "Hours", ...SERIES.map(({ name }) => name)]}
           rows={evaluation.by_level.map((row) => [row.level, count(row.hours), ...SERIES.map(({ id }) => value(row.mae[id]))])} />
       </Section>
 
-      <Section title="Sharp rises" note={`${count(evaluation.spike_hours)} held-out hours rose by 15 ${UNIT} or more.`}>
-        <Data label="Detection of sharp rises" head={["Model", "Rises caught", "Warnings that were right"]}
-          rows={MODELS.map(({ id, name }) => [name, percent(evaluation.spikes[id].recall), percent(evaluation.spikes[id].precision)])} />
+      <Section title="Sharp rises"
+        note={`${count(evaluation.spike_hours)} held-out hours rose by 15 ${UNIT} or more. F1 balances rises caught against false warnings; 1 is best.`}>
+        <Events label="Detection of sharp rises" models={MODELS} scores={evaluation.spikes} />
       </Section>
 
-      <Section title="How the third model improved" note="Cross-validated MAE on 2025 folds, from backend/improve.py.">
+      <Section title="High-pollution hours"
+        note={`${count(evaluation.high_hours)} held-out hours reached 75 ${UNIT} or more.`}>
+        <Events label="Detection of high-pollution hours" models={SERIES} scores={evaluation.high} />
+      </Section>
+
+      <Section title="How the boosted ensemble improved" note="Cross-validated MAE on 2025 folds, from backend/improve.py.">
         <Data label="Improvement steps" head={["Step", `MAE (${UNIT})`]}
           rows={research.steps.map(({ step, mae }) => [step, mae.toFixed(2)])} />
+      </Section>
+
+      <Section title="Does dropping inputs help the ensemble?"
+        note="No: the best reduced sets differ from all 52 inputs by less than 0.5%. Cross-validated MAE.">
+        <Data label="Reducing the 52 inputs" head={["Inputs kept", "Count", "Gradient boosting", "Ensemble"]}
+          rows={research.fewer.map(({ method, inputs, boosting, ensemble }) => [
+            method, inputs, boosting.toFixed(2), ensemble.toFixed(2)])} />
+      </Section>
+
+      <Section title="Mixing the models"
+        note="Weights are learned from earlier folds and scored on later ones (2 to 5), so these differ from the table above.">
+        <Data label="Model mixing" head={["Mix", `MAE (${UNIT})`, "Share given to linear regression"]}
+          rows={research.mixes.map(({ method, mae, weights }) => [
+            method, mae.toFixed(2), weights?.["linear regression"] === undefined ? "—" : weights["linear regression"].toFixed(2)])} />
       </Section>
 
       <Section title="Dropping inputs and PCA"

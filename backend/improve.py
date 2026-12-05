@@ -7,6 +7,8 @@ year is never read: every row used comes from a development fold.
     python improve.py models       # model families and averages on the chosen inputs
     python improve.py trees       # extra trees settings and model size
     python improve.py history     # extra training rows without weather
+    python improve.py reduce      # does reducing the chosen inputs help?
+    python improve.py blend       # mixing the dashboard model types
     python improve.py tune         # Optuna search for gradient boosting on the chosen inputs
 
 Results are written to results/improve-results.json.
@@ -20,7 +22,11 @@ import joblib
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
+from scipy.optimize import minimize
 from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.feature_selection import mutual_info_regression
+from sklearn.linear_model import Ridge, lasso_path
+from sklearn.preprocessing import StandardScaler
 
 import experiments as e
 from open_meteo import (
@@ -247,6 +253,140 @@ def step_history(data, groups, results):
     results["history"] = out
 
 
+def step_reduce(data, groups, results):
+    """Does reducing the chosen inputs help gradient boosting or the ensemble?
+
+    Rankings are computed on each fold's training rows only. PCA is not repeated: it was rejected earlier.
+    """
+    columns = results["features"]["columns"]
+    parameters = results["tune"]["best"]["parameters"]
+    pairs = {name: [f"{pollutant}_{name}" for pollutant in AIR_UNITS] for name in ("diff_1h", "diff_3h", "diff_prev")}
+    blocks = {
+        "current weather": [c for c in WEATHER_UNITS], "older PM2.5 values": [c for c in columns if c.startswith("pm25_lag")
+                                                                             or c == "pm25_mean_24h"],
+        "one-hour changes": pairs["diff_1h"], "three-hour changes": pairs["diff_3h"],
+        "previous-hour changes": pairs["diff_prev"], "clock": list(e.GROUPS["clock"]),
+        "ratios": groups["ratios"], "target-hour weather": groups["target-hour weather"], "day of year": groups["season"],
+    }
+
+    ranks = []
+    for train, _ in data.folds:
+        x, y = data.matrix(columns, train), data.y[train] - data.current[train]
+        scaled = StandardScaler().fit_transform(x)
+        path = lasso_path(scaled, y - y.mean(), alphas=100, eps=1e-4)[1]
+        active = np.abs(path) > 0
+        entry = np.where(active.any(1), active.argmax(1), path.shape[1])
+        booster = e.lightgbm(n_estimators=600, learning_rate=0.03, num_leaves=63, objective="l1",
+                             importance_type="gain").fit(x, y)
+        ranks.append({"lasso": np.lexsort((-np.abs(path[:, -1]), entry)),
+                      "mutual information": np.argsort(-mutual_info_regression(scaled, y, random_state=e.SEED)),
+                      "boosting gain": np.argsort(-booster.feature_importances_)})
+
+    def fixed(names):
+        return [[columns.index(name) for name in names]] * len(data.folds)
+
+    methods = {"all 52": fixed(columns)}
+    for label, names in blocks.items():
+        methods[f"without {label}"] = fixed([c for c in columns if c not in names])
+    for limit in (0.95, 0.99):
+        chosen = []
+        for train, _ in data.folds:
+            matrix = np.abs(np.corrcoef(data.matrix(columns, train), rowvar=False))
+            keep = []
+            for j in range(len(columns)):
+                if all(matrix[j, k] <= limit for k in keep):
+                    keep.append(j)
+            chosen.append(keep)
+        methods[f"correlation < {limit}"] = chosen
+    for ranker in ("lasso", "mutual information", "boosting gain"):
+        for k in (20, 30, 40):
+            methods[f"{ranker}, top {k}"] = [sorted(fold[ranker][:k]) for fold in ranks]
+
+    def run(family, family_parameters, chosen):
+        jobs = []
+        for (train, validation), index in zip(data.folds, chosen):
+            names = [columns[i] for i in index]
+            jobs.append(delayed(fit_fold)(family, family_parameters, data.matrix(names, train),
+                                          data.y[train] - data.current[train], data.matrix(names, validation),
+                                          data.current[validation]))
+        return Parallel(n_jobs=len(jobs))(jobs)
+
+    out = {}
+    for label, chosen in methods.items():
+        first = run("hist_gradient_boosting", parameters, chosen)
+        second = run("extra_trees", TREES, chosen)
+        out[label] = {"inputs": float(np.mean([len(index) for index in chosen])),
+                      "gradient boosting": evaluate(data, first),
+                      "ensemble": evaluate(data, [(a + b) / 2 for a, b in zip(first, second)])}
+        print(f"{label:36s} inputs {out[label]['inputs']:5.1f}  gradient boosting "
+              f"{out[label]['gradient boosting']['mae']:.3f}  ensemble {out[label]['ensemble']['mae']:.3f}", flush=True)
+    results["reduce"] = out
+
+
+def step_blend(data, groups, results):
+    """Can mixing the dashboard model types beat the ensemble?
+
+    Weights and the stacking model for a fold are learned only from the predictions of earlier folds, so
+    every method is scored on folds 2 to 5.
+    """
+    columns = results["features"]["columns"]
+    base = e.GROUPS["base"]
+    members = {
+        "gradient boosting": out_of_fold(data, "hist_gradient_boosting", results["tune"]["best"]["parameters"], columns),
+        "extra trees": out_of_fold(data, "extra_trees", TREES, columns),
+    }
+    # Linear regression and random forest as the dashboard runs them: 16 inputs, predicting the level.
+    for name, family, parameters in (("linear regression", "linear_regression", {}),
+                                     ("random forest", "random_forest", {"n_estimators": 80, "max_depth": 12})):
+        members[name] = Parallel(n_jobs=len(data.folds))(
+            delayed(fit_fold)(family, parameters, data.matrix(base, train), data.y[train],
+                              data.matrix(base, validation), 0) for train, validation in data.folds)
+    actual = [data.y[validation] for _, validation in data.folds]
+
+    def later(predictions):
+        errors = [e.score(a, p) for a, p in zip(actual[1:], predictions)]
+        return {"mae": float(np.mean([s["mae"] for s in errors])), "rmse": float(np.mean([s["rmse"] for s in errors])),
+                "fold_mae": [round(s["mae"], 3) for s in errors]}
+
+    def combine(names, method):
+        predictions, weights = [], []
+        for k in range(1, len(data.folds)):
+            past = np.column_stack([np.concatenate(members[n][:k]) for n in names])
+            now = np.column_stack([members[n][k] for n in names])
+            target = np.concatenate(actual[:k])
+            if method == "average":
+                weight = np.full(len(names), 1 / len(names))
+                mixed = now @ weight
+            elif method == "weighted":
+                # Non-negative weights summing to one that minimise absolute error on earlier folds.
+                loss = lambda w: np.abs(past @ (w / w.sum()) - target).mean()
+                found = [minimize(loss, start, bounds=[(1e-6, 1)] * len(names), method="Powell")
+                         for start in (np.full(len(names), 0.5), np.linspace(1, 0.1, len(names)))]
+                weight = min(found, key=lambda r: r.fun).x
+                weight = weight / weight.sum()
+                mixed = now @ weight
+            else:  # stacking: a ridge model on the members' predicted changes
+                current = np.concatenate([data.current[v] for _, v in data.folds[:k]])
+                model = Ridge(alpha=10).fit(past - current[:, None], target - current)
+                present = data.current[data.folds[k][1]]
+                mixed = model.predict(now - present[:, None]) + present
+                weight = model.coef_
+            predictions.append(np.maximum(0, mixed))
+            weights.append(weight)
+        return {**later(predictions), "weights": dict(zip(names, np.mean(weights, axis=0).round(3).tolist()))}
+
+    out = {name: later(values[1:]) for name, values in members.items()}
+    out["current ensemble (gradient boosting + extra trees)"] = combine(("gradient boosting", "extra trees"), "average")
+    dashboard = ("linear regression", "random forest", "gradient boosting")
+    for method in ("average", "weighted", "stacking"):
+        out[f"{method}: the three dashboard types"] = combine(dashboard, method)
+        out[f"{method}: those plus extra trees"] = combine((*dashboard, "extra trees"), method)
+    for name, result in out.items():
+        print(f"{name:55s} MAE {result['mae']:.3f}  RMSE {result['rmse']:.3f}  folds {result['fold_mae']}  "
+              f"{result.get('weights', '')}", flush=True)
+    results["blend"] = out
+
+
 def step_tune(data, groups, results, trials):
     import optuna
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -271,7 +411,7 @@ def step_tune(data, groups, results, trials):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Search for model improvements with cross-validation.")
-    parser.add_argument("step", choices=("features", "models", "trees", "tune", "history"))
+    parser.add_argument("step", choices=("features", "models", "trees", "tune", "history", "reduce", "blend"))
     parser.add_argument("--trials", type=int, default=30)
     args = parser.parse_args()
     data = e.Data()
@@ -282,5 +422,5 @@ if __name__ == "__main__":
     if args.step == "tune":
         step_tune(data, groups, results, args.trials)
     else:
-        {"features": step_features, "models": step_models, "trees": step_trees, "history": step_history}[args.step](data, groups, results)
+        {"features": step_features, "models": step_models, "trees": step_trees, "history": step_history, "reduce": step_reduce, "blend": step_blend}[args.step](data, groups, results)
     RESULTS.write_text(json.dumps(results, indent=2) + "\n")

@@ -147,3 +147,11 @@ Merging to `main` deploys to production, so this should go through a branch and 
 - The deployed third model is now this "boosted ensemble". Held-out MAE 5.96, against 8.27 for random forest.
 - The dashboard gained a held-out accuracy table and marks the most accurate model.
 - Serving now requests two days of weather forecast so the target hour is available after 23:00 Beijing time.
+
+## 8. More models, reduction and mixing
+
+- Added the tuned gradient boosting, tuned random forest (100 trees) and tuned LightGBM from `experiments.py` on 28 inputs. Six models are served.
+- Reducing the 52 ensemble inputs changes error by less than 0.5%, so all are kept.
+- Weighted and stacked mixes of the dashboard models do not beat the ensemble; linear regression gets no weight.
+- Added F1 for sharp rises and high-pollution hours, per-chart model selection, and PM2.5 bands with activity guidance.
+- Open risk before merging: the Vercel function size and LightGBM's system library are untested.

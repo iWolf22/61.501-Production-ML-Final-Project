@@ -3,23 +3,26 @@
 import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from "@mui/material";
 import { LineChart } from "@mui/x-charts/LineChart";
 import { absoluteError, clock, dateTime, MODELS, UNIT, value, type Predictions } from "./forecast";
+import { useSeries } from "./series-picker";
 
 export function HistoryPanel({ predictions }: { predictions: Predictions }) {
+  const { shown, picker } = useSeries({ id: "reference", name: "CAMS reference", color: "#627671" });
   const rows = predictions.random_forest;
   const times = rows.map(({ target_time }) => target_time);
   const series = [
-    { label: "CAMS reference", color: "#627671", data: rows.map((row) => row.reference_pm25) },
-    ...MODELS.map(({ id, name, color }) => ({
+    ...(shown("reference") ? [{ label: "CAMS reference", color: "#627671", data: rows.map((row) => row.reference_pm25) }] : []),
+    ...MODELS.filter(({ id }) => shown(id)).map(({ id, name, color }) => ({
       label: name, color, data: predictions[id].map((row) => row.predicted_pm25),
     })),
   ];
 
-  if (series.every(({ data }) => data.every((measurement) => measurement === null))) {
+  if (rows.every((row) => row.reference_pm25 === null && row.predicted_pm25 === null)) {
     return <p className="empty-chart" role="status">Hourly data is temporarily unavailable.</p>;
   }
 
   return (
     <>
+      {picker}
       <LineChart
         series={series.map((line) => ({
           ...line, valueFormatter: (measurement) => measurement === null ? "—" : `${value(measurement)} ${UNIT}`,
@@ -34,7 +37,7 @@ export function HistoryPanel({ predictions }: { predictions: Predictions }) {
         height={280}
         grid={{ horizontal: true }}
         skipAnimation
-        desc="Hourly comparison of random forest, linear regression, boosted ensemble, and CAMS reference."
+        desc="Hourly comparison of the selected models and the CAMS reference."
       />
       <details>
         <summary className="table-button">Show hourly values and errors</summary>

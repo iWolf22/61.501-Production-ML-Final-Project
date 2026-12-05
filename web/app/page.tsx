@@ -1,5 +1,6 @@
 import { Chip } from "@mui/material";
 import { AccuracyPanel } from "./accuracy-panel";
+import { AirGuide, BandLabel } from "./air-guide";
 import { callApi } from "./api";
 import { HistoryPanel } from "./history-panel";
 import { SiteHeader } from "./site-header";
@@ -25,6 +26,8 @@ export default async function Page() {
   const predictions = result?.predictions;
   const heldOut = result?.heldOut?.models ? result.heldOut : undefined;
   const best = heldOut && mostAccurate(heldOut);
+  const guide = MODELS.find(({ id }) => id === (best ?? "boosted_ensemble"));
+  const guideValue = guide && predictions?.[guide.id][REPLAY_HOURS].predicted_pm25;
   const history = predictions && Object.fromEntries(
     MODELS.map(({ id }) => [id, predictions[id].slice(0, REPLAY_HOURS)]),
   ) as Predictions;
@@ -59,6 +62,7 @@ export default async function Page() {
                       <strong>{value(estimate)}</strong><span>{UNIT}</span>
                     </div>
                   )}
+                  {estimate !== null && <BandLabel pm25={estimate} />}
                   {estimate !== null && input !== null && estimate - input >= 15 && (
                     <Chip className="spike" size="small" label="Spike forecast" />
                   )}
@@ -71,6 +75,7 @@ export default async function Page() {
               : "The forecast service is temporarily unavailable."}
           </p>
         </section>
+        {guide && typeof guideValue === "number" && <AirGuide pm25={guideValue} source={guide.name.toLowerCase()} />}
         <section className="history-card" aria-labelledby="forecast-history">
           <div className="history-heading">
             <h2 id="forecast-history">24-hour retrospective replay</h2>
