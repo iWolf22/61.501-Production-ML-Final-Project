@@ -121,12 +121,12 @@ jobs:
           previous=$(date -u -d "@$((hour - 3600))" +%FT%TZ)
           next=$(date -u -d "@$((hour + 3600))" +%FT%TZ)
           body=$(jq -nc --arg previous "$previous" --arg next "$next" \
-            '{dates: [$previous, $next], models: ["random_forest", "linear_regression", "gradient_boosting"]}')
+            '{dates: [$previous, $next], models: ["random_forest", "linear_regression", "boosted_ensemble"]}')
           curl --fail-with-body --silent --show-error --retry 2 --max-time 55 \
             "${auth[@]}" --json "$body" "$candidate/inference" |
             jq -e --arg expected "$expected" '
               .model_version == $expected and
-              ([.predictions.random_forest, .predictions.linear_regression, .predictions.gradient_boosting] |
+              ([.predictions.random_forest, .predictions.linear_regression, .predictions.boosted_ensemble] |
                 all(length == 2 and any(.[]; (.predicted_pm25 | type) == "number")))
             '
           bash ../.github/scripts/promote-vercel.sh "$candidate" "$API_URL"

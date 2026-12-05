@@ -34,7 +34,7 @@ export function HistoryPanel({ predictions }: { predictions: Predictions }) {
         height={280}
         grid={{ horizontal: true }}
         skipAnimation
-        desc="Hourly comparison of random forest, linear regression, gradient boosting, and CAMS reference."
+        desc="Hourly comparison of random forest, linear regression, boosted ensemble, and CAMS reference."
       />
       <details>
         <summary className="table-button">Show hourly values and errors</summary>

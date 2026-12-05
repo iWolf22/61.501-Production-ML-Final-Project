@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import joblib
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import ExtraTreesRegressor, HistGradientBoostingRegressor, RandomForestRegressor, VotingRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error
 from sklearn.pipeline import make_pipeline
@@ -38,11 +38,12 @@ def epoch(year, month, day=1):
 START, TRAIN_END, VALIDATION_END, END = epoch(2024, 1), epoch(2025, 9), epoch(2025, 12), epoch(2026, 12)
 HOURS = list(range(START, END, HOUR))
 GAP = 24 * HOUR  # hours dropped between the refit rows and the held-out year
-# Tuned in experiments.py (results/results.json); inputs reduced from 35 to 28 in notebooks/model_training.ipynb.
+# The boosted ensemble averages these two. Settings and inputs come from cross-validation in improve.py.
 BOOSTING = {
-    "max_iter": 1100, "learning_rate": 0.01808431561685683, "max_leaf_nodes": 114, "min_samples_leaf": 17,
-    "l2_regularization": 5.1702579651546685, "max_features": 0.6269781456339298, "loss": "absolute_error",
+    "max_iter": 1300, "learning_rate": 0.0238384558247644, "max_leaf_nodes": 112, "min_samples_leaf": 25,
+    "l2_regularization": 1.386619773542822, "max_features": 0.6400552316797415, "loss": "absolute_error",
 }
+TREES = {"n_estimators": 100, "min_samples_leaf": 3, "max_features": 0.8}
 
 
 def score(actual, predicted):
@@ -70,9 +71,10 @@ def candidates():
         yield "random_forest", {"max_depth": depth, "n_estimators": 80}, RandomForestRegressor(
             n_estimators=80, max_depth=depth, random_state=SEED, n_jobs=1,
         )
-    yield "gradient_boosting", BOOSTING, HistGradientBoostingRegressor(
-        **BOOSTING, early_stopping=False, random_state=SEED,
-    )
+    yield "boosted_ensemble", {"gradient_boosting": BOOSTING, "extra_trees": TREES}, VotingRegressor([
+        ("gradient_boosting", HistGradientBoostingRegressor(**BOOSTING, early_stopping=False, random_state=SEED)),
+        ("extra_trees", ExtraTreesRegressor(**TREES, random_state=SEED, n_jobs=1)),
+    ])
 
 
 def train_model(name, model, inputs, targets):

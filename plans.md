@@ -139,3 +139,11 @@ Merging to `main` deploys to production, so this should go through a branch and 
 - Step 7 gate passed. Deployed model added: tuned HistGradientBoosting on 28 inputs, held-out MAE 6.25 against 8.27 (random forest) and 9.62 (linear regression), trained by `train.py`. The two existing models stay on the dashboard.
 - Changes from the plan: HistGradientBoosting instead of LightGBM (LightGBM's system library is unconfirmed on Vercel); no new dependency; all three models now train on the longer data range; the training completeness check was lowered from 90% to 50% because of the 2025 weather gap.
 - Checked locally: unit tests, serving features against `experiments.build`, training, web build, and the dashboard against the local API on live data. Not yet checked: the Vercel deployment, which only runs on `main`.
+
+## 7. Further improvements (added after review)
+
+- PCA rejected: it made every model less accurate.
+- `backend/improve.py` added 24 inputs (52 in total), re-tuned gradient boosting and averaged it with extra trees. Cross-validated MAE went from 5.55 to 5.27.
+- The deployed third model is now this "boosted ensemble". Held-out MAE 5.96, against 8.27 for random forest.
+- The dashboard gained a held-out accuracy table and marks the most accurate model.
+- Serving now requests two days of weather forecast so the target hour is available after 23:00 Beijing time.

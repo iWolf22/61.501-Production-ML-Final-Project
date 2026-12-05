@@ -32,7 +32,12 @@ def artifact():
     models = joblib.load(model_path)
     if set(models) != set(MODELS):
         raise ValueError("The model artifact contains an unexpected set of models")
-    return models, report["model_id"]
+    held_out = {
+        "start": report["split_boundaries_utc"][2], "end": report["split_boundaries_utc"][3],
+        "models": {name: {key: scores[key] for key in ("mae", "rmse")}
+                   for name, scores in {**report["test"], "persistence": report["persistence"]["test"]}.items()},
+    }
+    return models, report["model_id"], held_out
 
 
 def parse_hour(value):
@@ -69,7 +74,7 @@ def inference():
         return {"error": "Each date must be an ISO 8601 timestamp aligned to a UTC hour, with an offset"}, 400
 
     try:
-        models, version = artifact()
+        models, version, held_out = artifact()
     except (OSError, ValueError, KeyError, EOFError):
         app.logger.exception("Model bundle could not be loaded")
         return {"error": "Model bundle unavailable"}, 503
@@ -98,4 +103,4 @@ def inference():
         inputs = {index: values for index, values in inputs.items() if values is not None}
         values = dict(zip(inputs, predict(name, models[name], list(inputs.values())).tolist())) if inputs else {}
         predictions[name] = [{**row, "predicted_pm25": values.get(index)} for index, row in enumerate(rows)]
-    return {"model_version": version, "predictions": predictions}
+    return {"model_version": version, "predictions": predictions, "held_out": held_out}

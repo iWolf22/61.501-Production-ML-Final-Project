@@ -11,9 +11,15 @@ Random forest and linear regression use the same 16 inputs and predict the PM2.5
 - Six air pollution and six weather variables from the current hour.
 - PM2.5 from 1, 3, and 24 hours ago, plus the average over the last 24 hours.
 
-Gradient boosting uses 28 inputs and predicts the change from the current PM2.5: the 16 above, the one-hour change of each pollutant, and the Beijing hour of day and day of week.
+The boosted ensemble averages gradient boosting and extra trees. It predicts the change from the current PM2.5 from 52 inputs:
 
-The dashboard shows all three next-hour predictions. It also reruns the models for the past 24 completed hours and compares those predictions with CAMS PM2.5 estimates.
+- The 16 above.
+- Changes in each pollutant over the last hour, the last three hours, and the hour before last.
+- The share of PM2.5 in PM10, the gap from the 24-hour mean, and the gap between temperature and dew point.
+- The weather forecast for the target hour.
+- Beijing hour of day, day of week, and day of year.
+
+The dashboard shows all three next-hour predictions, each model's error on a held-out year, and a rerun of the past 24 completed hours against CAMS PM2.5 estimates.
 
 We train on Beijing air quality and weather data from January 2024 to August 2025, choose settings on September to November 2025, refit on both, and test on December 2025 to November 2026. Successful training runs include a copy of the data in the `evaluation` artifact. [Open-Meteo air quality](https://open-meteo.com/en/docs/air-quality-api) · [Open-Meteo weather archive](https://open-meteo.com/en/docs/historical-forecast-api) · [Training runs](https://github.com/iWolf22/61.501-Production-ML-Final-Project/actions/workflows/train-and-release.yml)
 
@@ -21,6 +27,7 @@ We train on Beijing air quality and weather data from January 2024 to August 202
 
 - [`notebooks/eda_feature_engineering.ipynb`](notebooks/eda_feature_engineering.ipynb) — data exploration and dimensionality of the 35 candidate features.
 - [`notebooks/model_training.ipynb`](notebooks/model_training.ipynb) — dimension reduction across the models in [`backend/experiments.py`](backend/experiments.py).
+- [`backend/improve.py`](backend/improve.py) — the search for extra inputs, tuning, and model averaging.
 - [`notebooks/archive/`](notebooks/archive/) — earlier versions, kept for their saved results.
 
 ## Architecture

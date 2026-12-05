@@ -1,7 +1,7 @@
 export const MODELS = [
   { id: "random_forest", name: "Random forest", color: "#008578" },
   { id: "linear_regression", name: "Linear regression", color: "#7352a3" },
-  { id: "gradient_boosting", name: "Gradient boosting", color: "#b4541e" },
+  { id: "boosted_ensemble", name: "Boosted ensemble", color: "#b4541e" },
 ] as const;
 
 type ModelId = (typeof MODELS)[number]["id"];
@@ -14,6 +14,14 @@ export type Prediction = {
 };
 
 export type Predictions = Record<ModelId, Prediction[]>;
+
+type Scores = { mae: number; rmse: number };
+
+export type HeldOut = { start: string; end: string; models: Record<ModelId | "persistence", Scores> };
+
+export function mostAccurate(heldOut: HeldOut) {
+  return MODELS.reduce((best, model) => heldOut.models[model.id].mae < heldOut.models[best.id].mae ? model : best).id;
+}
 
 export const value = (number: number | null | undefined) => number?.toFixed(1) ?? "—";
 export const UNIT = "µg/m³";

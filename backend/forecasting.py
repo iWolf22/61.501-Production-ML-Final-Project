@@ -2,9 +2,9 @@ import numpy as np
 
 from open_meteo import FEATURES
 
-MODELS = ("random_forest", "linear_regression", "gradient_boosting")
+MODELS = ("random_forest", "linear_regression", "boosted_ensemble")
 # These models see all of CHANGE_FEATURES and predict the one-hour change. The others see FEATURES and predict the level.
-CHANGE_MODELS = ("gradient_boosting",)
+CHANGE_MODELS = ("boosted_ensemble",)
 
 
 def predict(name, model, inputs):

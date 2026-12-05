@@ -32,7 +32,7 @@ class InferenceTests(unittest.TestCase):
     def post(self, dates):
         with (
             patch("app.hour_start", return_value=CURRENT),
-            patch("app.artifact", return_value=({name: OffsetModel(i) for i, name in enumerate(MODELS)}, "test")),
+            patch("app.artifact", return_value=({name: OffsetModel(i) for i, name in enumerate(MODELS)}, "test", {})),
             patch("app.recent_air", return_value=self.air) as air,
             patch("app.recent_weather", return_value=self.weather) as weather,
         ):
@@ -47,13 +47,13 @@ class InferenceTests(unittest.TestCase):
         response = self.post(dates)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["model_version"], "test")
-        forest, linear, boosting = (response.json["predictions"][name] for name in MODELS)
+        forest, linear, ensemble = (response.json["predictions"][name] for name in MODELS)
         self.assertEqual([row["target_time"] for row in forest], dates)
         self.assertEqual([row["target_time"] for row in linear], dates)
         self.assertEqual(forest[0]["predicted_pm25"], 60)
         self.assertEqual(linear[0]["predicted_pm25"], 61)
         # The change model adds the current PM2.5 to its prediction: (60 + 2) + 60.
-        self.assertEqual(boosting[0]["predicted_pm25"], 122)
+        self.assertEqual(ensemble[0]["predicted_pm25"], 122)
         self.assertIsNone(forest[0]["reference_pm25"])
         self.assertEqual(forest[1]["predicted_pm25"], 35)
         self.assertEqual(forest[1]["reference_pm25"], 36)
@@ -73,7 +73,7 @@ class InferenceTests(unittest.TestCase):
 
         with (
             patch("app.hour_start", return_value=CURRENT),
-            patch("app.artifact", return_value=({}, "test")),
+            patch("app.artifact", return_value=({}, "test", {})),
             patch("app.recent_air", return_value=self.air),
             patch("app.recent_weather", unavailable_weather),
         ):
@@ -83,14 +83,23 @@ class InferenceTests(unittest.TestCase):
         self.assertIsNone(row["predicted_pm25"])
         self.assertEqual(row["reference_pm25"], 59)
 
-    def test_change_features_add_differences_and_beijing_clock(self):
-        values = change_features(self.air, self.weather, CURRENT)
-        self.assertEqual(len(values), len(CHANGE_FEATURES))
-        self.assertEqual(values[:16], features(self.air, self.weather, CURRENT))
-        self.assertEqual(values[16:22], [1, 0, 0, 0, 0, 0])
-        # 16:00 UTC on Tuesday 1 December 2026 is midnight on Wednesday in Beijing.
+    def test_change_features_add_differences_clock_and_next_weather(self):
+        values = dict(zip(CHANGE_FEATURES, change_features(self.air, self.weather, CURRENT), strict=True))
+        self.assertEqual([values[name] for name in CHANGE_FEATURES[:16]], features(self.air, self.weather, CURRENT))
+        self.assertEqual((values["pm2_5_diff_1h"], values["pm2_5_diff_3h"], values["pm2_5_diff_prev"]), (1, 3, 1))
+        self.assertEqual(values["pm25_share_of_pm10"], 60 / 2)
+        self.assertEqual(values["pm25_minus_mean_24h"], 60 - 48.5)
+        self.assertEqual(values["humidity_gap"], 6 - 8)
+        # 16:00 UTC on Tuesday 1 December 2026 is midnight on Wednesday in Beijing, day 336 of the year.
         np.testing.assert_allclose(
-            values[22:], [0, 1, 0, 1, np.sin(4 * np.pi / 7), np.cos(4 * np.pi / 7)], atol=1e-12)
+            [values[name] for name in ("hour_sin", "hour_cos", "dow_sin", "doy_sin")],
+            [0, 1, np.sin(4 * np.pi / 7), np.sin(2 * np.pi * 336 / 365.25)], atol=1e-12)
+        # No forecast for the next hour yet, so the current weather stands in.
+        self.assertEqual(values["temperature_2m_next"], 6)
+        self.weather[CURRENT + HOUR] = (20, 7, 8, 9, 90, 12)
+        values = dict(zip(CHANGE_FEATURES, change_features(self.air, self.weather, CURRENT)))
+        self.assertEqual(values["temperature_2m_next"], 20)
+        self.assertAlmostEqual(values["wind_u_next"], -12)
 
     def test_invalid_requests(self):
         for dates, names in (

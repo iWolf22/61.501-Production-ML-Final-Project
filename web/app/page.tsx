@@ -1,13 +1,14 @@
 import { Chip } from "@mui/material";
+import { AccuracyPanel } from "./accuracy-panel";
 import { HistoryPanel } from "./history-panel";
 import { RefreshButton } from "./refresh-button";
-import { dateTime, HOUR_MS, MODELS, score, UNIT, value, type Predictions } from "./forecast";
+import { dateTime, HOUR_MS, MODELS, mostAccurate, score, UNIT, value, type HeldOut, type Predictions } from "./forecast";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const REPLAY_HOURS = 24;
 
-async function infer(dates: string[]): Promise<Predictions | null> {
+async function infer(dates: string[]): Promise<{ predictions: Predictions; heldOut?: HeldOut } | null> {
   const url = process.env.FLASK_API_URL;
   if (!url) return null;
   const headers = new Headers({ "Content-Type": "application/json" });
@@ -22,8 +23,8 @@ async function infer(dates: string[]): Promise<Predictions | null> {
       signal: AbortSignal.timeout(40_000),
     });
     if (!response.ok) return null;
-    const { predictions } = await response.json();
-    return MODELS.every(({ id }) => predictions?.[id]?.length === dates.length) ? predictions : null;
+    const { predictions, held_out: heldOut } = await response.json();
+    return MODELS.every(({ id }) => predictions?.[id]?.length === dates.length) ? { predictions, heldOut } : null;
   } catch {
     return null;
   }
@@ -34,7 +35,10 @@ export default async function Page() {
   const target = new Date(hour + HOUR_MS);
   const historyDates = Array.from({ length: REPLAY_HOURS },
     (_, index) => new Date(hour - (REPLAY_HOURS - index) * HOUR_MS).toISOString());
-  const predictions = await infer([...historyDates, target.toISOString()]);
+  const result = await infer([...historyDates, target.toISOString()]);
+  const predictions = result?.predictions;
+  const heldOut = result?.heldOut?.models ? result.heldOut : undefined;
+  const best = heldOut && mostAccurate(heldOut);
   const history = predictions && Object.fromEntries(
     MODELS.map(({ id }) => [id, predictions[id].slice(0, REPLAY_HOURS)]),
   ) as Predictions;
@@ -68,6 +72,7 @@ export default async function Page() {
               return (
                 <div className="forecast-card" key={id}>
                   <h3>{name}</h3>
+                  {id === best && <Chip className="best" size="small" variant="outlined" label="Most accurate on held-out year" />}
                   {estimate === null ? <p className="forecast-unavailable">Unavailable</p> : (
                     <div className="forecast-value flex flex-wrap items-baseline gap-x-2">
                       <strong>{value(estimate)}</strong><span>{UNIT}</span>
@@ -108,6 +113,7 @@ export default async function Page() {
             </>
           ) : <p className="empty-chart" role="status">Replay is temporarily unavailable.</p>}
         </section>
+        {heldOut && <AccuracyPanel heldOut={heldOut} />}
         <footer className="site-footer flex flex-wrap justify-between gap-3">
           <span>CAMS PM2.5 values are regional model estimates.</span>
           <span>Data from <a href="https://open-meteo.com/">Open-Meteo</a> and <a href="https://atmosphere.copernicus.eu/">Copernicus CAMS</a></span>
