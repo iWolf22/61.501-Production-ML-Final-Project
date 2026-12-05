@@ -1,0 +1,11 @@
+# The forecast API as a container. A Python function bundle is too small for the libraries plus the models.
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt gunicorn==27.0.1
+COPY app.py forecasting.py open_meteo.py ./
+# Written by train.py; the release workflow downloads it here before deploying.
+COPY artifacts ./artifacts
+ENV PORT=80
+# One worker keeps a single copy of the models in memory.
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers 1 --threads 4 --timeout 60 app:app"]

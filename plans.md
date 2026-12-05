@@ -159,3 +159,7 @@ Merging to `main` deploys to production, so this should go through a branch and 
 ## 9. Three-model deployment
 
 The six-model API exceeded Vercel's size limit. Production serves linear regression, random forest and gradient boosting. LightGBM, the tuned random forest and the boosted ensemble remain as experiments.
+
+## 10. Container deployment
+
+The API moves from a Python function to a container (`backend/Dockerfile.vercel`, Vercel beta), which removes the bundle limit that failed the six-model release. The boosted ensemble is served again. Pull requests now build and call the image in GitHub Actions.
