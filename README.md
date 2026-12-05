@@ -13,9 +13,9 @@ Random forest and linear regression use the same 16 inputs and predict the PM2.5
 
 Gradient boosting uses 28 inputs and predicts the change from the current PM2.5: the 16 above, the one-hour change of each pollutant, and the Beijing hour of day and day of week. Its settings were tuned in `backend/experiments.py`.
 
-LightGBM, a tuned random forest and a boosted ensemble were also tried. They are not served, because the API must fit within Vercel's size limit.
+The boosted ensemble averages a second gradient boosting model with extra trees on 52 inputs: the 28 above plus longer pollutant changes, a few ratios, the weather forecast for the target hour and the day of year. LightGBM and a tuned random forest were also tried and are not served.
 
-The dashboard shows all three next-hour predictions, each model's error on a held-out year, and a rerun of the past 24 completed hours against CAMS PM2.5 estimates.
+The dashboard shows all four next-hour predictions, each model's error on a held-out year, and a rerun of the past 24 completed hours against CAMS PM2.5 estimates.
 
 Each forecast is labelled with its PM2.5 band from China's HJ 633-2012 index, with suggested activities for the next hour. Chart lines can be switched on and off per model.
 
@@ -33,8 +33,8 @@ We train on Beijing air quality and weather data from January 2024 to August 202
 ## Architecture
 
 - The Next.js dashboard uses Material UI and Tailwind CSS. It sends one request to Flask for the forecast and the replay.
-- Flask fetches hourly inputs from Open-Meteo and runs the three models through `POST /inference`.
-- On pushes to `main`, GitHub Actions runs the checks, trains the models, and deploys Flask with the model bundle. Next.js deploys after Flask passes its checks. Both apps run on Vercel. [Workflow](.github/workflows/train-and-release.yml)
+- Flask fetches hourly inputs from Open-Meteo and runs the four models through `POST /inference`.
+- On pushes to `main`, GitHub Actions runs the checks, trains the models, and deploys Flask with the model bundle. Next.js deploys after Flask passes its checks. Both apps run on Vercel, the API as a container built from [`backend/Dockerfile.vercel`](backend/Dockerfile.vercel). [Workflow](.github/workflows/train-and-release.yml)
 
 ## Repository layout
 

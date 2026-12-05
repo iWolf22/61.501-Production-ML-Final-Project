@@ -26,7 +26,7 @@ export default async function Page() {
   const predictions = result?.predictions;
   const heldOut = result?.heldOut?.models ? result.heldOut : undefined;
   const best = heldOut && mostAccurate(heldOut);
-  const guide = MODELS.find(({ id }) => id === (best ?? "gradient_boosting"));
+  const guide = MODELS.find(({ id }) => id === (best ?? "boosted_ensemble"));
   const guideValue = guide && predictions?.[guide.id][REPLAY_HOURS].predicted_pm25;
   const history = predictions && Object.fromEntries(
     MODELS.map(({ id }) => [id, predictions[id].slice(0, REPLAY_HOURS)]),
@@ -48,7 +48,7 @@ export default async function Page() {
             <h2 id="next-forecast">Next-hour forecast</h2>
             <p className="target">{dateTime.format(target)} Beijing time</p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {MODELS.map(({ id, name }) => {
               const row = predictions?.[id][REPLAY_HOURS];
               const estimate = row?.predicted_pm25 ?? null;
@@ -83,7 +83,7 @@ export default async function Page() {
           </div>
           {history ? (
             <>
-              <div className="metric-grid grid gap-3 sm:grid-cols-3">
+              <div className="metric-grid grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {MODELS.map(({ id, name, color }) => {
                   const { mae, rmse, count } = score(history[id]);
                   return (

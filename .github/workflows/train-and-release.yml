@@ -44,6 +44,40 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  container-check:
+    # Pull requests do not deploy, so build the API image here and call it before it can reach main.
+    needs: backend-checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-train.txt
+      - run: python train.py
+      - run: docker build -f Dockerfile.vercel -t forecast-api .
+      - name: Call the running container
+        run: |
+          set -euo pipefail
+          docker images forecast-api --format 'Image size: {{.Size}}'
+          docker run -d --name api -p 8080:80 forecast-api
+          trap 'docker logs api' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-delay 2 --retry-all-errors --max-time 55 \
+            http://localhost:8080/evaluation | jq -e '.test.boosted_ensemble.mae > 0'
+          now=$(date +%s)
+          hour=$((now / 3600 * 3600))
+          body=$(jq -nc --arg previous "$(date -u -d "@$((hour - 3600))" +%FT%TZ)" --arg next "$(date -u -d "@$((hour + 3600))" +%FT%TZ)" \
+            '{dates: [$previous, $next], models: ["random_forest", "linear_regression", "gradient_boosting", "boosted_ensemble"]}')
+          curl --fail-with-body --silent --show-error --max-time 55 --json "$body" http://localhost:8080/inference |
+            jq -e '[.predictions[]] | length == 4 and all(any(.[]; (.predicted_pm25 | type) == "number"))'
+          docker stats --no-stream --format 'Memory in use: {{.MemUsage}}' api
+
   train:
     needs: [backend-checks, web-checks]
     if: github.ref == 'refs/heads/main'
@@ -109,8 +143,8 @@ jobs:
         run: |
           set -euo pipefail
           vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
-          vercel build --prod --token="$VERCEL_TOKEN"
-          candidate=$(vercel deploy --prebuilt --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -Rers "$VERCEL_URL_FILTER")
+          # Vercel builds Dockerfile.vercel itself, so there is no local prebuild for the API.
+          candidate=$(vercel deploy --prod --skip-domain --json --token="$VERCEL_TOKEN" | jq -Rers "$VERCEL_URL_FILTER")
           expected=$(jq -r .model_id artifacts/metrics.json)
           auth=()
           if [[ -n "$FLASK_PROTECTION_BYPASS" ]]; then
@@ -121,12 +155,13 @@ jobs:
           previous=$(date -u -d "@$((hour - 3600))" +%FT%TZ)
           next=$(date -u -d "@$((hour + 3600))" +%FT%TZ)
           body=$(jq -nc --arg previous "$previous" --arg next "$next" \
-            '{dates: [$previous, $next], models: ["random_forest", "linear_regression", "gradient_boosting"]}')
+            '{dates: [$previous, $next], models: ["random_forest", "linear_regression", "gradient_boosting", "boosted_ensemble"]}')
           curl --fail-with-body --silent --show-error --retry 2 --max-time 55 \
             "${auth[@]}" --json "$body" "$candidate/inference" |
             jq -e --arg expected "$expected" '
               .model_version == $expected and
-              ([.predictions.random_forest, .predictions.linear_regression, .predictions.gradient_boosting] |
+              ([.predictions.random_forest, .predictions.linear_regression, .predictions.gradient_boosting,
+               .predictions.boosted_ensemble] |
                 all(length == 2 and any(.[]; (.predicted_pm25 | type) == "number")))
             '
           bash ../.github/scripts/promote-vercel.sh "$candidate" "$API_URL"

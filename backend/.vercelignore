@@ -1,0 +1,9 @@
+*
+!Dockerfile.vercel
+!vercel.json
+!requirements.txt
+!app.py
+!forecasting.py
+!open_meteo.py
+!artifacts
+!artifacts/**
