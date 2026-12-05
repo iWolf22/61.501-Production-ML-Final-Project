@@ -6,14 +6,16 @@ from functools import lru_cache
 from pathlib import Path
 
 import joblib
-import numpy as np
 import requests
 from flask import Flask, request
 
-from open_meteo import AIR_MODEL, FEATURES, HOUR, WEATHER_MODEL, features, hour_start, pm25, recent_air, recent_weather
+from forecasting import CHANGE_MODELS, MODELS, OPTIONAL_MODELS, predict
+from open_meteo import (
+    AIR_MODEL, CHANGE_FEATURES, HOUR, WEATHER_MODEL, change_features, features, hour_start, pm25,
+    recent_air, recent_weather,
+)
 
 ARTIFACTS = Path(__file__).with_name("artifacts")
-MODELS = ("random_forest", "linear_regression")
 REPLAY_HOURS = 24
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 8_192
@@ -23,14 +25,28 @@ app.config["MAX_CONTENT_LENGTH"] = 8_192
 def artifact():
     report = json.loads((ARTIFACTS / "metrics.json").read_text())
     model_path = ARTIFACTS / "model.joblib"
-    if (report["features"], report["air_model"], report["weather_model"]) != (FEATURES, AIR_MODEL, WEATHER_MODEL):
+    if (report["features"], report["air_model"], report["weather_model"]) != (CHANGE_FEATURES, AIR_MODEL, WEATHER_MODEL):
         raise ValueError("The model artifact uses a different input contract")
     if hashlib.sha256(model_path.read_bytes()).hexdigest() != report["model_sha256"]:
         raise ValueError("Model and metrics are from different training runs")
     models = joblib.load(model_path)
-    if set(models) != set(MODELS):
+    if set(models) != set(MODELS) - set(OPTIONAL_MODELS):
         raise ValueError("The model artifact contains an unexpected set of models")
-    return models, report["model_id"]
+    for name in OPTIONAL_MODELS:
+        # A missing library must not take the other models down; this one then shows as unavailable.
+        try:
+            path = ARTIFACTS / f"{name}.joblib"
+            if hashlib.sha256(path.read_bytes()).hexdigest() != report["optional_sha256"][name]:
+                raise ValueError("Model and metrics are from different training runs")
+            models[name] = joblib.load(path)
+        except (ImportError, OSError, ValueError, KeyError, EOFError):
+            app.logger.exception("Optional model %s could not be loaded", name)
+    held_out = {
+        "start": report["split_boundaries_utc"][2], "end": report["split_boundaries_utc"][3],
+        "models": {name: {key: scores[key] for key in ("mae", "rmse")}
+                   for name, scores in {**report["test"], "persistence": report["persistence"]["test"]}.items()},
+    }
+    return models, report["model_id"], held_out
 
 
 def parse_hour(value):
@@ -51,6 +67,19 @@ def read_source(fetch_source):
         return {}
 
 
+@app.get("/evaluation")
+def evaluation():
+    try:
+        artifact()  # refuses a report that does not belong to the loaded models
+        report = json.loads((ARTIFACTS / "metrics.json").read_text())
+        return {key: report[key] for key in (
+            "model_id", "seed", "split_rows", "split_boundaries_utc", "data_coverage", "trials", "test",
+            "persistence", "evaluation", "research")}
+    except (OSError, ValueError, KeyError, EOFError):
+        app.logger.exception("Evaluation report could not be loaded")
+        return {"error": "Evaluation report unavailable"}, 503
+
+
 @app.post("/inference")
 def inference():
     body = request.get_json(silent=True)
@@ -67,7 +96,7 @@ def inference():
         return {"error": "Each date must be an ISO 8601 timestamp aligned to a UTC hour, with an offset"}, 400
 
     try:
-        models, version = artifact()
+        models, version, held_out = artifact()
     except (OSError, ValueError, KeyError, EOFError):
         app.logger.exception("Model bundle could not be loaded")
         return {"error": "Model bundle unavailable"}, 503
@@ -79,22 +108,24 @@ def inference():
         with ThreadPoolExecutor(max_workers=2) as pool:
             air, weather = pool.map(read_source, (recent_air, recent_weather))
     rows = []
-    inputs = []
-    indexes = []
-    for index, (target, available) in enumerate(zip(targets, supported)):
+    sources = []
+    for target, available in zip(targets, supported):
         source = target - HOUR
+        sources.append(source if available else None)
         rows.append({
             "target_time": datetime.fromtimestamp(target, UTC).isoformat(),
             "input_pm25": pm25(air.get(source)) if available else None,
             "reference_pm25": pm25(air.get(target)) if available and target < current else None,
         })
-        values = features(air, weather, source) if available else None
-        if values is not None:
-            indexes.append(index)
-            inputs.append(values)
 
     predictions = {}
     for name in names:
-        values = dict(zip(indexes, np.maximum(0, models[name].predict(inputs)).tolist())) if inputs else {}
+        if name not in models:
+            predictions[name] = [{**row, "predicted_pm25": None} for row in rows]
+            continue
+        build = change_features if name in CHANGE_MODELS else features
+        inputs = {index: build(air, weather, source) for index, source in enumerate(sources) if source is not None}
+        inputs = {index: values for index, values in inputs.items() if values is not None}
+        values = dict(zip(inputs, predict(name, models[name], list(inputs.values())).tolist())) if inputs else {}
         predictions[name] = [{**row, "predicted_pm25": values.get(index)} for index, row in enumerate(rows)]
-    return {"model_version": version, "predictions": predictions}
+    return {"model_version": version, "predictions": predictions, "held_out": held_out}

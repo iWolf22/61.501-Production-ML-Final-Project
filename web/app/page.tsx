@@ -1,32 +1,20 @@
 import { Chip } from "@mui/material";
+import { AccuracyPanel } from "./accuracy-panel";
+import { AirGuide, BandLabel } from "./air-guide";
+import { callApi } from "./api";
 import { HistoryPanel } from "./history-panel";
-import { RefreshButton } from "./refresh-button";
-import { dateTime, HOUR_MS, MODELS, score, UNIT, value, type Predictions } from "./forecast";
+import { SiteHeader } from "./site-header";
+import { dateTime, HOUR_MS, MODELS, mostAccurate, score, UNIT, value, type HeldOut, type Predictions } from "./forecast";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 const REPLAY_HOURS = 24;
 
-async function infer(dates: string[]): Promise<Predictions | null> {
-  const url = process.env.FLASK_API_URL;
-  if (!url) return null;
-  const headers = new Headers({ "Content-Type": "application/json" });
-  const bypass = process.env.FLASK_PROTECTION_BYPASS;
-  if (bypass) headers.set("x-vercel-protection-bypass", bypass);
-  try {
-    const response = await fetch(new URL("/inference", url), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ dates, models: MODELS.map(({ id }) => id) }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(40_000),
-    });
-    if (!response.ok) return null;
-    const { predictions } = await response.json();
-    return MODELS.every(({ id }) => predictions?.[id]?.length === dates.length) ? predictions : null;
-  } catch {
-    return null;
-  }
+async function infer(dates: string[]): Promise<{ predictions: Predictions; heldOut?: HeldOut } | null> {
+  const result = await callApi("/inference", { dates, models: MODELS.map(({ id }) => id) });
+  const predictions = result?.predictions;
+  return MODELS.every(({ id }) => predictions?.[id]?.length === dates.length)
+    ? { predictions, heldOut: result.held_out } : null;
 }
 
 export default async function Page() {
@@ -34,20 +22,19 @@ export default async function Page() {
   const target = new Date(hour + HOUR_MS);
   const historyDates = Array.from({ length: REPLAY_HOURS },
     (_, index) => new Date(hour - (REPLAY_HOURS - index) * HOUR_MS).toISOString());
-  const predictions = await infer([...historyDates, target.toISOString()]);
-  const history = predictions && {
-    random_forest: predictions.random_forest.slice(0, REPLAY_HOURS),
-    linear_regression: predictions.linear_regression.slice(0, REPLAY_HOURS),
-  };
+  const result = await infer([...historyDates, target.toISOString()]);
+  const predictions = result?.predictions;
+  const heldOut = result?.heldOut?.models ? result.heldOut : undefined;
+  const best = heldOut && mostAccurate(heldOut);
+  const guide = MODELS.find(({ id }) => id === (best ?? "boosted_ensemble"));
+  const guideValue = guide && predictions?.[guide.id][REPLAY_HOURS].predicted_pm25;
+  const history = predictions && Object.fromEntries(
+    MODELS.map(({ id }) => [id, predictions[id].slice(0, REPLAY_HOURS)]),
+  ) as Predictions;
 
   return (
     <>
-      <header className="site-header">
-        <div className="shell flex items-center justify-between gap-4">
-          <span className="wordmark"><i aria-hidden="true"><b /><b /><b /></i>Beijing Air</span>
-          <RefreshButton />
-        </div>
-      </header>
+      <SiteHeader current="/" />
       <main className="shell">
         <div className="intro flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -61,7 +48,7 @@ export default async function Page() {
             <h2 id="next-forecast">Next-hour forecast</h2>
             <p className="target">{dateTime.format(target)} Beijing time</p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             {MODELS.map(({ id, name }) => {
               const row = predictions?.[id][REPLAY_HOURS];
               const estimate = row?.predicted_pm25 ?? null;
@@ -69,11 +56,13 @@ export default async function Page() {
               return (
                 <div className="forecast-card" key={id}>
                   <h3>{name}</h3>
+                  {id === best && <Chip className="best" size="small" variant="outlined" label="Most accurate on held-out year" />}
                   {estimate === null ? <p className="forecast-unavailable">Unavailable</p> : (
                     <div className="forecast-value flex flex-wrap items-baseline gap-x-2">
                       <strong>{value(estimate)}</strong><span>{UNIT}</span>
                     </div>
                   )}
+                  {estimate !== null && <BandLabel pm25={estimate} />}
                   {estimate !== null && input !== null && estimate - input >= 15 && (
                     <Chip className="spike" size="small" label="Spike forecast" />
                   )}
@@ -86,6 +75,7 @@ export default async function Page() {
               : "The forecast service is temporarily unavailable."}
           </p>
         </section>
+        {guide && typeof guideValue === "number" && <AirGuide pm25={guideValue} source={guide.name.toLowerCase()} />}
         <section className="history-card" aria-labelledby="forecast-history">
           <div className="history-heading">
             <h2 id="forecast-history">24-hour retrospective replay</h2>
@@ -93,7 +83,7 @@ export default async function Page() {
           </div>
           {history ? (
             <>
-              <div className="metric-grid grid gap-3 sm:grid-cols-2">
+              <div className="metric-grid grid gap-3 sm:grid-cols-3">
                 {MODELS.map(({ id, name, color }) => {
                   const { mae, rmse, count } = score(history[id]);
                   return (
@@ -109,6 +99,7 @@ export default async function Page() {
             </>
           ) : <p className="empty-chart" role="status">Replay is temporarily unavailable.</p>}
         </section>
+        {heldOut && <AccuracyPanel heldOut={heldOut} />}
         <footer className="site-footer flex flex-wrap justify-between gap-3">
           <span>CAMS PM2.5 values are regional model estimates.</span>
           <span>Data from <a href="https://open-meteo.com/">Open-Meteo</a> and <a href="https://atmosphere.copernicus.eu/">Copernicus CAMS</a></span>

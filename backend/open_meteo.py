@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from math import isfinite
+from math import cos, isfinite, pi, sin
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -22,6 +22,20 @@ WEATHER_UNITS = {
     "wind_speed_10m": "km/h",
 }
 FEATURES = [*AIR_UNITS, *WEATHER_UNITS, "pm25_lag_1h", "pm25_lag_3h", "pm25_lag_24h", "pm25_mean_24h"]
+# Weather forecast for the target hour. Wind is also given as east-west (u) and north-south (v) parts.
+NEXT_WEATHER = (
+    "temperature_2m", "surface_pressure", "dew_point_2m", "wind_u", "wind_v", "wind_speed_10m", "precipitation",
+)
+# Inputs of the boosted ensemble. Chosen with cross-validation in improve.py.
+CHANGE_FEATURES = [
+    *FEATURES, *(f"{name}_diff_1h" for name in AIR_UNITS),
+    "hour_sin", "hour_cos", "hour_sin2", "hour_cos2", "dow_sin", "dow_cos",
+    *(f"{name}_{kind}" for name in AIR_UNITS for kind in ("diff_3h", "diff_prev")),
+    "pm25_share_of_pm10", "pm25_minus_mean_24h", "humidity_gap",
+    *(f"{name}_next" for name in NEXT_WEATHER),
+    "doy_sin", "doy_cos",
+]
+BEIJING_OFFSET = 8 * HOUR
 AIR_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 ARCHIVE_URL = "https://historical-forecast-api.open-meteo.com/v1/forecast"
 WEATHER_URL = "https://api.open-meteo.com/v1/forecast"
@@ -66,7 +80,7 @@ def recent_air():
 
 
 def recent_weather():
-    payload = fetch(WEATHER_URL, WEATHER_UNITS, models=WEATHER_MODEL, forecast_days=1, past_days=2)
+    payload = fetch(WEATHER_URL, WEATHER_UNITS, models=WEATHER_MODEL, forecast_days=2, past_days=2)
     return hourly(payload, WEATHER_UNITS)
 
 
@@ -81,3 +95,40 @@ def features(air, weather, timestamp):
     if len(current) != 12 or any(v is None or not isfinite(v) for v in (*current, *history)):
         return None
     return [*current, history[1], history[3], history[24], sum(history[:24]) / 24]
+
+
+def weather_values(row):
+    """Named weather values for one hour, with None for anything missing."""
+    values = dict(zip(WEATHER_UNITS, row or (None,) * len(WEATHER_UNITS)))
+    values = {name: v if v is not None and isfinite(v) else None for name, v in values.items()}
+    speed, direction = values["wind_speed_10m"], values["wind_direction_10m"]
+    known = speed is not None and direction is not None
+    values["wind_u"] = -speed * sin(direction * pi / 180) if known else None
+    values["wind_v"] = -speed * cos(direction * pi / 180) if known else None
+    return values
+
+
+def change_features(air, weather, timestamp):
+    base = features(air, weather, timestamp)
+    earlier = [air.get(timestamp - offset * HOUR, ()) for offset in (1, 2, 3)]
+    if base is None or any(len(row) != len(AIR_UNITS) or any(v is None or not isfinite(v) for v in row)
+                           for row in earlier):
+        return None
+    current, (one, two, three) = air[timestamp], earlier
+    now, following = weather_values(weather[timestamp]), weather_values(weather.get(timestamp + HOUR))
+    local = datetime.fromtimestamp(timestamp + BEIJING_OFFSET, UTC)
+    day, half_day, week = (2 * pi * local.hour / 24, 4 * pi * local.hour / 24, 2 * pi * local.weekday() / 7)
+    year = 2 * pi * local.timetuple().tm_yday / 365.25
+    pm = current[0]
+    return [
+        *base,
+        *(value - before for value, before in zip(current, one)),
+        sin(day), cos(day), sin(half_day), cos(half_day), sin(week), cos(week),
+        *(change for value, first, second, third in zip(current, one, two, three)
+          for change in (value - third, first - second)),
+        pm / (current[1] + 1), pm - base[FEATURES.index("pm25_mean_24h")],
+        now["temperature_2m"] - now["dew_point_2m"],
+        # If the target hour's weather forecast is missing, the current value stands in.
+        *(following[name] if following[name] is not None else now[name] for name in NEXT_WEATHER),
+        sin(year), cos(year),
+    ]
