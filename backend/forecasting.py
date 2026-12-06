@@ -5,7 +5,7 @@ from open_meteo import FEATURES
 MODELS = ("random_forest", "linear_regression", "gradient_boosting", "boosted_ensemble")
 # Models listed here use that many of the first CHANGE_FEATURES (None means all) and predict the one-hour change.
 # The others see FEATURES and predict the level.
-CHANGE_INPUTS = {"gradient_boosting": 28, "boosted_ensemble": None}
+CHANGE_INPUTS = {"linear_regression": 28, "gradient_boosting": 28, "boosted_ensemble": None}
 CHANGE_MODELS = tuple(CHANGE_INPUTS)
 
 
