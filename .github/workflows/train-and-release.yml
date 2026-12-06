@@ -93,6 +93,7 @@ jobs:
         working-directory: backend
       - run: |
           python train.py
+          python evaluate.py --all
           python plot.py
         working-directory: backend
       - uses: actions/upload-artifact@v7

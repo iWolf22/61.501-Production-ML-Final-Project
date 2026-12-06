@@ -44,6 +44,25 @@ We train on Beijing air quality and weather data from January 2024 to August 202
 - [`.github/`](.github/) — Training and deployment workflow.
 - [`vercel.json`](vercel.json) — Disables Vercel's direct Git builds.
 
+## Evaluate a model
+
+Evaluate every prediction column in the available held-out test set:
+
+```bash
+cd backend
+python evaluate.py --list-models
+python evaluate.py --all
+```
+
+The harness prefers `evaluation/held-out.csv` from a current training run and
+falls back to the checked-in `results/held-out-predictions.csv`. It prints the
+main regression metrics and writes one
+`evaluation/<model>-summary.json`. The JSON includes MAE, RMSE, MSE, R²,
+bias, error percentiles, deterministic bootstrap confidence intervals, and
+improvement over the persistence baseline. Use `--model` for one available
+column, or use `--input`, `--output-dir`, `--bootstrap-samples`, and `--seed`
+to customize a run.
+
 ## Course outline
 
 The project includes an ML pipeline, model comparisons, and held-out evaluation. The course also requires a report and presentation. [Course PDF (local copy)](Project%20Instructions-%20PML%202026.pdf)
