@@ -53,8 +53,8 @@ class InferenceTests(unittest.TestCase):
         self.assertEqual([row["target_time"] for row in forest], dates)
         self.assertEqual([row["target_time"] for row in linear], dates)
         self.assertEqual(forest[0]["predicted_pm25"], 60)
-        self.assertEqual(linear[0]["predicted_pm25"], 61)
-        # The change model adds the current PM2.5 to its prediction.
+        # The change models add the current PM2.5 to their prediction.
+        self.assertEqual(linear[0]["predicted_pm25"], 60 + 1 + 60)
         self.assertEqual(boosting[0]["predicted_pm25"], 60 + 2 + 60)
         self.assertEqual(ensemble[0]["predicted_pm25"], 60 + 3 + 60)
         self.assertIsNone(forest[0]["reference_pm25"])

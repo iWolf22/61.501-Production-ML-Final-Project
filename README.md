@@ -6,12 +6,12 @@ We built Beijing Air for 61.501 Production-Ready ML. It predicts how much PM2.5 
 
 ## How the forecast works
 
-Random forest and linear regression use the same 16 inputs and predict the PM2.5 level:
+Random forest uses 16 inputs and predicts the PM2.5 level:
 
 - Six air pollution and six weather variables from the current hour.
 - PM2.5 from 1, 3, and 24 hours ago, plus the average over the last 24 hours.
 
-Gradient boosting uses 28 inputs and predicts the change from the current PM2.5: the 16 above, the one-hour change of each pollutant, and the Beijing hour of day and day of week. Its settings were tuned in `backend/experiments.py`.
+Linear regression and gradient boosting use 28 inputs and predict the change from the current PM2.5, which is added back to give the forecast: the 16 above, the one-hour change of each pollutant, and the Beijing hour of day and day of week. Gradient boosting's settings were tuned in `backend/experiments.py`. The extra seven lags and statistics tried in the cross-validation study added nothing, so they are not used.
 
 The boosted ensemble averages a second gradient boosting model with extra trees on 52 inputs: the 28 above plus longer pollutant changes, a few ratios, the weather forecast for the target hour and the day of year. LightGBM and a tuned random forest were also tried and are not served.
 
