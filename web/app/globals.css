@@ -88,3 +88,5 @@ button:focus-visible, a:focus-visible { outline: 2px solid #147b6c; outline-offs
   .shell { width: calc(100% - 1.75rem); }
   .intro { margin-block: 1.85rem 1rem; }
 }
+
+.chart-title { margin: 1rem 0 0.25rem; font-size: 1.05rem; font-weight: 600; }

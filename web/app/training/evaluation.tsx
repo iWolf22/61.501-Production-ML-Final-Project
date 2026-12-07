@@ -23,7 +23,10 @@ export type Report = {
   persistence: { validation: { mae: number; rmse: number }; test: { mae: number; rmse: number } };
   evaluation: {
     by_month: { month: string; hours: number; mae: Errors }[];
-    by_level: { level: string; hours: number; mae: Errors }[];
+    by_level: { level: string; hours: number; mae: Errors; bias?: Errors }[];
+    by_hour?: { hour: number; hours?: number; mae: Errors; bias: Errors }[];
+    curves?: { recall: number[]; rises: Partial<Record<Id, number[]>>; high: Record<Id, number[]> };
+    importance?: { group: string; inputs: number; mae_increase: number }[];
     spike_hours: number;
     spikes: Record<Id, Detection>;
     high_hours: number;
@@ -132,12 +135,31 @@ export function Evaluation({ report }: { report: Report }) {
   const reference = SERIES[SERIES.length - 1];
   const byMonth = useSeries(reference);
   const byLevel = useSeries(reference);
+  const byBias = useSeries(reference);
+  const byHour = useSeries(reference);
+  const byHourBias = useSeries(reference);
+  const byRise = useSeries();
+  const byHigh = useSeries(reference);
   const period = (from: string, to: string) =>
     `${day.format(new Date(from))} to ${day.format(new Date(new Date(to).getTime() - 1))}`;
   const monthRows = evaluation.by_month.map((row) => ({ label: month.format(new Date(`${row.month}-01T00:00:00Z`)), ...row }));
-  const series = (data: { mae: Errors }[], shown: (id: string) => boolean) => SERIES.filter(({ id }) => shown(id)).map(({ id, name, color }) => ({
-    id, label: name, color, data: data.map((row) => row.mae[id]), valueFormatter: error,
-  }));
+  const series = (data: { mae: Errors; bias?: Errors }[], shown: (id: string) => boolean, key: "mae" | "bias" = "mae") =>
+    SERIES.filter(({ id }) => shown(id)).map(({ id, name, color }) => ({
+      id, label: name, color, data: data.map((row) => row[key]?.[id] ?? null), valueFormatter: error,
+    }));
+  const { by_hour: hours, curves, importance } = evaluation;
+  const hourLabels = (hours ?? []).map((row) => `${String(row.hour).padStart(2, "0")}:00`);
+  const curveChart = (data: Partial<Record<Id, number[]>>, shown: (id: string) => boolean, description: string) => (
+    <LineChart height={300} skipAnimation grid={{ horizontal: true }}
+      series={SERIES.filter(({ id }) => shown(id) && data[id]).map(({ id, name, color }) => ({
+        id, label: name, color, data: data[id], showMark: false, curve: "linear" as const,
+        valueFormatter: (share: number | null) => percent(share),
+      }))}
+      xAxis={[{ scaleType: "linear", data: curves?.recall ?? [], min: 0, max: 1, label: "Share of events caught", height: 52,
+        valueFormatter: (share: number) => percent(share) }]}
+      yAxis={[{ max: 1, width: 48, valueFormatter: (share: number) => percent(share) }]}
+      desc={description} />
+  );
 
   return (
     <>
@@ -189,6 +211,73 @@ export function Evaluation({ report }: { report: Report }) {
         <Data label="Error by pollution level" head={["PM2.5 level", "Hours", ...SERIES.map(({ name }) => name)]}
           rows={evaluation.by_level.map((row) => [row.level, count(row.hours), ...SERIES.map(({ id }) => value(row.mae[id]))])} />
       </Section>
+
+      {evaluation.by_level[0]?.bias && (
+        <Section title="Bias by pollution level"
+          note="Forecast minus actual, averaged. Below zero means the model forecasts too low.">
+          {byBias.picker}
+          <BarChart height={300} skipAnimation grid={{ horizontal: true }} borderRadius={4}
+            series={series(evaluation.by_level, byBias.shown, "bias")}
+            xAxis={[{ scaleType: "band", data: evaluation.by_level.map((row) => row.level) }]} yAxis={[{ width: 40 }]}
+            desc="Mean signed error of each model by actual pollution level." />
+        </Section>
+      )}
+
+      {hours && (
+        <Section title="Held-out report by hour of day"
+          note="Mean absolute error and bias for each Beijing hour of the target. Lower error is better; below zero bias means forecasts too low.">
+          <h3 className="chart-title">Mean absolute error</h3>
+          {byHour.picker}
+          <LineChart height={300} skipAnimation grid={{ horizontal: true }}
+            series={series(hours, byHour.shown).map((line) => ({ ...line, curve: "linear" as const }))}
+            xAxis={[{ scaleType: "point", data: hourLabels, label: "Beijing hour" }]}
+            yAxis={[{ min: 0, width: 55, label: "MAE" }]}
+            desc="Mean absolute error of each model by hour of the day in Beijing." />
+          <h3 className="chart-title">Bias (forecast minus actual)</h3>
+          {byHourBias.picker}
+          <LineChart height={300} skipAnimation grid={{ horizontal: true }}
+            series={series(hours, byHourBias.shown, "bias").map((line) => ({ ...line, curve: "linear" as const }))}
+            xAxis={[{ scaleType: "point", data: hourLabels, label: "Beijing hour" }]}
+            yAxis={[{ width: 55, label: "Bias" }]}
+            desc="Mean signed error of each model by hour of the day in Beijing." />
+          <details>
+            <summary className="table-button">Show hourly values</summary>
+            <Data label="Error by hour" head={["Beijing hour", "Hours", ...SERIES.map(({ name }) => `${name} MAE`)]}
+              rows={hours.map((row, i) => [hourLabels[i], row.hours === undefined ? "—" : count(row.hours),
+                ...SERIES.map(({ id }) => value(row.mae[id]))])} />
+            <Data label="Bias by hour" head={["Beijing hour", "Hours", ...SERIES.map(({ name }) => `${name} bias`)]}
+              rows={hours.map((row, i) => [hourLabels[i], row.hours === undefined ? "—" : count(row.hours),
+                ...SERIES.map(({ id }) => value(Math.abs(row.bias[id]) < 0.05 ? 0 : row.bias[id]))])} />
+          </details>
+        </Section>
+      )}
+
+      {curves && (
+        <>
+          <Section title="Alert trade-off: sharp rises"
+            note="Share of alerts that were right at each share of rises caught, as the alert threshold moves.">
+            {byRise.picker}
+            {curveChart(curves.rises, byRise.shown, "Precision against recall for forecasting sharp rises.")}
+          </Section>
+          <Section title="Alert trade-off: high-pollution hours"
+            note={`The same trade-off for hours at 75 ${UNIT} or more.`}>
+            {byHigh.picker}
+            {curveChart(curves.high, byHigh.shown, "Precision against recall for forecasting high-pollution hours.")}
+          </Section>
+        </>
+      )}
+
+      {importance && (
+        <Section title="What the boosted ensemble relies on"
+          note="Rise in held-out MAE when one group of inputs is shuffled between hours. Higher means more important.">
+          <BarChart height={300} skipAnimation layout="horizontal" grid={{ vertical: true }} borderRadius={4}
+            series={[{ label: "Increase in MAE", color: "#2a6fdb", data: importance.map((row) => row.mae_increase),
+              valueFormatter: error }]}
+            yAxis={[{ scaleType: "band", data: importance.map((row) => row.group), width: 190 }]}
+            xAxis={[{ min: 0 }]} hideLegend
+            desc="Importance of each group of inputs to the boosted ensemble." />
+        </Section>
+      )}
 
       <Section title="Sharp rises"
         note={`${count(evaluation.spike_hours)} held-out hours rose by 15 ${UNIT} or more. F1 balances rises caught against false warnings; 1 is best.`}>
