@@ -10,6 +10,5 @@ backend/artifacts/
 backend/evaluation/
 *.tsbuildinfo
 next-env.d.ts
-/Project Instructions- PML 2026.pdf
 .vercel
 .env*

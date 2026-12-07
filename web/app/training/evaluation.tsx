@@ -1,8 +1,9 @@
 "use client";
 
-import { Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from "@mui/material";
+import { IconButton, Popover, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from "@mui/material";
 import { BarChart } from "@mui/x-charts/BarChart";
 import { LineChart } from "@mui/x-charts/LineChart";
+import { useId, useState, type ReactNode } from "react";
 import { MODELS, UNIT, value, type HeldOut } from "../forecast";
 import { useSeries } from "../series-picker";
 
@@ -42,7 +43,7 @@ const day = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Shanghai", day: "
 const month = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", month: "short", year: "2-digit" });
 const count = (number: number) => number.toLocaleString("en-GB");
 const percent = (share: number | null) => share === null ? "—" : `${Math.round(100 * share)}%`;
-const error = (measurement: number | null) => measurement === null ? "—" : `${value(measurement)} ${UNIT}`;
+const error = (measurement: number | null) => measurement === null ? "—" : `${value(measurement)} MAE (${UNIT})`;
 
 function Section({ title, note, children }: { title: string; note: string; children: React.ReactNode }) {
   return (
@@ -53,12 +54,12 @@ function Section({ title, note, children }: { title: string; note: string; child
   );
 }
 
-function Data({ label, head, rows }: { label: string; head: string[]; rows: (string | number)[][] }) {
+function Data({ label, head, rows }: { label: string; head: ReactNode[]; rows: (string | number)[][] }) {
   return (
     <TableContainer className="history-table">
       <Table size="small" aria-label={label}>
         <TableHead>
-          <TableRow>{head.map((text, i) => <TableCell key={text} align={i ? "right" : "left"}>{text}</TableCell>)}</TableRow>
+          <TableRow>{head.map((heading, i) => <TableCell key={i} align={i ? "right" : "left"}>{heading}</TableCell>)}</TableRow>
         </TableHead>
         <TableBody>
           {rows.map((row) => (
@@ -74,10 +75,54 @@ function Data({ label, head, rows }: { label: string; head: string[]; rows: (str
   );
 }
 
-function Events({ label, models, scores }: {
-  label: string; models: readonly { id: Id; name: string }[]; scores: Record<Id, Detection>;
+function EventInfo({ label, equation, event, caughtDefinition, total, definition }: {
+  label: string; equation: string; event: string; caughtDefinition: string; total: string; definition: string;
 }) {
-  return <Data label={label} head={["Model", "F1", "Events caught", "Warnings that were right"]}
+  const id = useId();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  return (
+    <>
+      {label}{" "}
+      <IconButton size="small" color="primary" aria-label={`About ${label.toLowerCase()}`}
+        aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
+        onClick={(event) => setAnchor(event.currentTarget)}>
+        <span aria-hidden="true">ⓘ</span>
+      </IconButton>
+      <Popover open={Boolean(anchor)} anchorEl={anchor} onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "right" }}
+        slotProps={{ paper: {
+          id, role: "dialog", "aria-label": label, "aria-modal": true,
+          sx: { maxWidth: "min(24rem, calc(100vw - 32px))", p: 2, fontSize: "0.875rem" },
+        } }}>
+        <strong>{equation}</strong>
+        <dl className="mt-3">
+          <dt className="font-semibold">Caught {event}</dt>
+          <dd>{caughtDefinition}</dd>
+          <dt className="mt-2 font-semibold">{total}</dt>
+          <dd>{definition}</dd>
+        </dl>
+      </Popover>
+    </>
+  );
+}
+
+function Events({ label, models, scores, kind }: {
+  label: string; models: readonly { id: Id; name: string }[]; scores: Record<Id, Detection>; kind: "rise" | "high";
+}) {
+  const event = kind === "rise" ? "rise" : "high-pollution hour";
+  const threshold = kind === "rise" ? `rises by at least 15 ${UNIT}` : `is at least 75 ${UNIT}`;
+  const caughtDefinition = kind === "rise"
+    ? `Both actual and predicted PM2.5 rise by at least 15 ${UNIT} from the same starting hour.`
+    : `Both actual and predicted PM2.5 are at least 75 ${UNIT} for the same target hour.`;
+  return <Data label={label} head={["Model", "F1",
+    <EventInfo label="Events caught" equation={`Recall = caught ${event}s ÷ all actual ${event}s`}
+      event={event} caughtDefinition={caughtDefinition} total={`All actual ${event}s`}
+      definition={`Every test hour when actual PM2.5 ${threshold}.`} />,
+    <EventInfo label="Warnings that were right" equation={`Precision = caught ${event}s ÷ all predicted ${event}s`}
+      event={event} caughtDefinition={caughtDefinition} total={`All predicted ${event}s`}
+      definition={`Every test hour when predicted PM2.5 ${threshold}.`} />,
+  ]}
     rows={models.map(({ id, name }) => [
       name, scores[id].f1?.toFixed(2) ?? "—", percent(scores[id].recall), percent(scores[id].precision)])} />;
 }
@@ -124,7 +169,8 @@ export function Evaluation({ report }: { report: Report }) {
         {byMonth.picker}
         <LineChart height={300} skipAnimation grid={{ horizontal: true }}
           series={series(monthRows, byMonth.shown).map((line) => ({ ...line, curve: "linear" as const }))}
-          xAxis={[{ scaleType: "point", data: monthRows.map((row) => row.label) }]} yAxis={[{ min: 0, width: 40 }]}
+          xAxis={[{ scaleType: "point", data: monthRows.map((row) => row.label), label: "Months" }]}
+          yAxis={[{ min: 0, width: 55, label: "MAE" }]}
           desc="Monthly mean absolute error of each model on the held-out year." />
         <details>
           <summary className="table-button">Show monthly values</summary>
@@ -137,7 +183,8 @@ export function Evaluation({ report }: { report: Report }) {
         {byLevel.picker}
         <BarChart height={300} skipAnimation grid={{ horizontal: true }} borderRadius={4}
           series={series(evaluation.by_level, byLevel.shown)}
-          xAxis={[{ scaleType: "band", data: evaluation.by_level.map((row) => row.level) }]} yAxis={[{ min: 0, width: 40 }]}
+          xAxis={[{ scaleType: "band", data: evaluation.by_level.map((row) => row.level), label: `PM2.5 level (${UNIT})` }]}
+          yAxis={[{ min: 0, width: 55, label: "MAE" }]}
           desc="Mean absolute error of each model by actual pollution level." />
         <Data label="Error by pollution level" head={["PM2.5 level", "Hours", ...SERIES.map(({ name }) => name)]}
           rows={evaluation.by_level.map((row) => [row.level, count(row.hours), ...SERIES.map(({ id }) => value(row.mae[id]))])} />
@@ -145,12 +192,12 @@ export function Evaluation({ report }: { report: Report }) {
 
       <Section title="Sharp rises"
         note={`${count(evaluation.spike_hours)} held-out hours rose by 15 ${UNIT} or more. F1 balances rises caught against false warnings; 1 is best.`}>
-        <Events label="Detection of sharp rises" models={MODELS} scores={evaluation.spikes} />
+        <Events label="Detection of sharp rises" models={MODELS} scores={evaluation.spikes} kind="rise" />
       </Section>
 
       <Section title="High-pollution hours"
         note={`${count(evaluation.high_hours)} held-out hours reached 75 ${UNIT} or more.`}>
-        <Events label="Detection of high-pollution hours" models={SERIES} scores={evaluation.high} />
+        <Events label="Detection of high-pollution hours" models={SERIES} scores={evaluation.high} kind="high" />
       </Section>
 
       <Section title="How the boosted ensemble improved" note="Cross-validated MAE on 2025 folds, from backend/improve.py.">
