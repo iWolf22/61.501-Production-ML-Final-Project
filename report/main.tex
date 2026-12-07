@@ -4,7 +4,7 @@
 \usepackage{mathptmx,textcomp}
 \usepackage[margin=2.4cm]{geometry}
 \usepackage{microtype,amsmath,graphicx,booktabs,tabularx,array}
-\usepackage{setspace,enumitem,placeins}
+\usepackage{setspace,placeins}
 \usepackage[font=small,labelfont=bf,skip=6pt]{caption}
 \usepackage{listings,tikz}
 \usetikzlibrary{positioning,arrows.meta,calc}
@@ -12,9 +12,10 @@
 
 \graphicspath{{figures/}}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{0.45em}
+\setlength{\parskip}{0.75em}
 \setlength{\emergencystretch}{2em}
-\setlist{leftmargin=1.5em,topsep=3pt,itemsep=2pt,parsep=0pt}
+\clubpenalty=10000
+\widowpenalty=10000
 \renewcommand{\arraystretch}{1.15}
 \renewcommand{\topfraction}{0.90}
 \renewcommand{\bottomfraction}{0.75}
@@ -49,30 +50,21 @@
 
 \section{Executive Summary}
 
-We built Beijing Air to answer a practical question. How polluted is the air likely to be in an hour? The dashboard forecasts fine particulate matter (\pmt) in Beijing. It shows the expected air-quality band, general activity guidance and a replay of the previous 24 hours. We trained four classical regression models on hourly Open-Meteo data and compared them with \emph{persistence}, which predicts the current \pmt{} level again for the next hour.
+Beijing Air forecasts fine particulate matter (\pmt) in Beijing one hour ahead and shows the expected air-quality band, general activity guidance and a replay of the previous 24 hours. We trained four classical regression models on hourly Open-Meteo data and compared them with \emph{persistence}, which predicts the current \pmt{} level again for the next hour.
 
-\begin{itemize}
-  \item \textbf{Forecast accuracy.} On 8,693 usable hours from December 2025 to November 2026, our boosted ensemble had a mean absolute error (MAE) of 5.96\ugm{} and a root mean squared error (RMSE) of 11.29\ugm. Its MAE was 49\% lower than persistence and 28\% lower than our original random forest.
-  \item \textbf{What helped.} The biggest gains came from giving the model the recent changes in pollutants, telling it the time of day, and training the trees to predict how much \pmt{} would change from its current value.
-  \item \textbf{Where it struggled.} The ensemble caught 53\% of hourly rises of at least 15\ugm. When it issued a sharp-rise alert, 86\% were correct. During hours at or above 150\ugm, it forecast 4.9\ugm{} too low on average.
-\end{itemize}
+Across 8,693 usable hours from December 2025 to November 2026, the boosted ensemble performed best, with a mean absolute error (MAE) of 5.96\ugm{} and a root mean squared error (RMSE) of 11.29\ugm. Its MAE was 49\% lower than persistence and 28\% lower than our original random forest. The largest gains came from recent pollutant changes, time-of-day inputs and training the trees to predict how much \pmt{} would change from its current value.
+
+The ensemble caught 53\% of hourly rises of at least 15\ugm. Of the sharp-rise alerts it issued, 86\% were correct. During hours at or above 150\ugm, it forecast 4.9\ugm{} too low on average.
 
 We would use the ensemble as the headline forecast and keep the no-change baseline visible. Before using its alerts for health decisions, we would check them against ground monitors and choose a threshold that catches more sharp rises. We measure forecast errors against regional estimates from the Copernicus Atmosphere Monitoring Service (CAMS).
 
-\clearpage
 \section{Background and Introduction}
 
 Fine particulate matter (\pmt) consists of airborne particles at most 2.5 micrometres in diameter. These particles can reach deep into the lungs, and exposure is linked to heart and lung disease~\cite{who2024}. Singapore's recurring haze prompted the project. An air-quality index can tell someone what conditions are like now. An hour of notice could help them decide when to exercise, open windows, or take children outdoors.
 
-We chose Beijing because its pollution varies substantially and we could get comparable hourly data for historical training and live serving. Our forecast covers one regional grid point and one hour ahead. We set three goals.
+We chose Beijing because its pollution varies substantially and comparable hourly data are available for training and live forecasts. We aimed to beat persistence on a full year of test data, measure how often warnings detect sharp rises and how often they are correct, and publish forecasts and evaluation results on a public dashboard.
 
-\begin{itemize}
-  \item Beat a no-change prediction on a separate year that covers every season.
-  \item Find out how often a forecast warns users before a sharp rise, and how often those warnings are right.
-  \item Put the models behind a public dashboard and show users how well they have performed.
-\end{itemize}
-
-We initially planned to use the UCI Beijing multi-site dataset. It ends in 2017, so we switched to Open-Meteo for a historical archive and a live feed with the same fields. The switch also changed what we could verify. We can score our forecasts against the regional CAMS estimate, while accuracy at individual monitoring stations remains an open question.
+The UCI Beijing multi-site dataset we initially planned to use ends in 2017, so we switched to Open-Meteo for a historical archive and a live feed with the same fields. We can score forecasts against the regional CAMS estimate, while accuracy at individual monitoring stations remains an open question.
 
 \section{Related Work}
 
@@ -80,15 +72,24 @@ CAMS uses atmospheric models to estimate pollution from weather, emissions and c
 
 \section{Problem Formulation and Overview of the Solution}
 
-At hour $t$, the system has the current concentration $y_t$, recent pollution history and weather data. It predicts the concentration $y_{t+1}$ at the next clock hour, in \textmu g/m\textsuperscript{3}. Persistence predicts $\hat y_{t+1}=y_t$. The two boosted models learn the change $y_{t+1}-y_t$ and add their predicted change back to $y_t$. Predictions below zero are set to zero.
+At hour $t$, let $y_t$ be the current \pmt{} concentration and $x_t$ be the inputs available at that hour, including recent pollution and weather data. The goal is to forecast the CAMS concentration $y_{t+1}$ at the next clock hour. We write the forecast as $\hat y_{t+1}$. The persistence baseline uses the current concentration directly.
+\begin{equation*}
+\hat y_{t+1} = y_t \qquad \text{(persistence)}
+\end{equation*}
 
-We select models by \textbf{MAE}, the average size of a forecast miss regardless of direction. We also report \textbf{RMSE}, which weights large misses more heavily by squaring errors before averaging and taking the square root. Both use the same units as the forecast. For warnings, we check whether \pmt{} will rise by at least 15\ugm{} or reach at least 75\ugm{} at the target hour. The second threshold marks the start of the dashboard's lightly polluted band~\cite{hj633}.
+The two boosted models learn the one-hour change $\Delta_{t+1}$. If $g(x_t)$ is the model's predicted change, we add it to the current concentration and set any negative result to zero.
+\begin{equation}\label{eq:change-forecast}
+\Delta_{t+1} = y_{t+1}-y_t, \qquad
+\hat y_{t+1} = \max\{0,\, y_t + g(x_t)\}.
+\end{equation}
 
-Figure~\ref{fig:architecture} shows how we train and serve the models. On pushes to \code{main}, GitHub Actions runs the backend tests and builds the dashboard before training on the Open-Meteo archives. It saves the fitted models and test results as a bundle for the release job. The job uses the Vercel CLI to submit the Flask app and bundle. Vercel builds the Docker image, and the workflow switches the production API to it only after checking that it serves predictions from the new model version.
+We select models by mean absolute error (MAE), the average size of a forecast miss. We flag a sharp rise when $\hat y_{t+1}-y_t\geq15$ and count a high-pollution forecast when $\hat y_{t+1}\geq75$, both in \textmu g/m\textsuperscript{3}. The second threshold is the lower boundary of the lightly polluted band~\cite{hj633}.
+
+For example, suppose the 14:00 concentration is 62\ugm. Persistence forecasts 62\ugm{} for 15:00. If the boosted model predicts a rise of 18\ugm, Equation~\eqref{eq:change-forecast} gives 80\ugm. The dashboard labels that forecast lightly polluted and flags a sharp rise. Once the target hour has passed, we can score the forecast against CAMS.
+
+Figure~\ref{fig:architecture} shows how we train and serve the models. On pushes to \code{main}, GitHub Actions runs the backend tests, builds the dashboard and then trains on the Open-Meteo archives. The Vercel CLI submits Flask with the trained models and test results. Vercel builds the Docker image, and GitHub Actions promotes it after checking predictions and the model version.
 
 The dashboard asks Flask for the next-hour forecast and the 24-hour replay. Flask fetches live air-quality and weather data from Open-Meteo, joins them by hour and builds the same features used in training. It runs the bundled models and returns forecasts and CAMS reference values for completed hours.
-
-Suppose it is 14:00 in Beijing and the current concentration is 62\ugm. Persistence forecasts 62\ugm{} for 15:00. If a boosted model predicts a rise of 18\ugm, we add that change to get 80\ugm. The dashboard labels 80\ugm{} lightly polluted and flags a spike because the predicted rise is at least 15\ugm. After 15:00 has passed, the CAMS value for that hour can be used to score the forecast.
 
 \begin{figure}[!htb]
 \centering
@@ -154,16 +155,11 @@ We keep a complete hourly index so a one-hour lag still means exactly one hour a
 
 An hour with both feeds can still drop out of training. For example, a missing \pmt{} value at 10:00 leaves the 11:00 example without its one-hour lag, even if both feeds report at 11:00. The 24-hour mean also needs 24 valid readings, including the current hour. These history requirements account for some of the difference between the joined hours and the model examples in Table~\ref{tab:splits}.
 
-\subsection{What we learned from exploring the data}
+\subsection{Exploratory data analysis}
 
-We explored January 2024 to November 2025 and left the test year out of this step.
+We explored the data from January 2024 to November 2025, leaving out the test year. The rank correlation between current and next-hour \pmt{} was 0.96, making persistence a strong baseline. Even so, about 11\% of hours saw a rise of at least 15\ugm. The concentration distribution was skewed, with a median of 65.9\ugm{} and a mean of 80.5\ugm{} (Figure~\ref{fig:distributions}).
 
-\begin{itemize}
-  \item \textbf{Nearby hours looked alike.} The rank correlation between current and next-hour \pmt{} was 0.96. The no-change forecast was therefore a serious baseline.
-  \item \textbf{Spikes mattered.} The median concentration was 65.9\ugm, below the mean of 80.5\ugm. Most hourly changes were small, but about 11\% of hours rose by 15\ugm{} or more (Figure~\ref{fig:distributions}).
-  \item \textbf{The clock was informative.} Concentrations tended to be higher in winter, and daily medians were lowest near 14:00 and highest near 22:00. That pattern motivated clock features and test coverage for a full year.
-  \item \textbf{Recent movements helped predict the next movement.} Hourly pollutant changes had rank correlations of 0.4 to 0.65 in magnitude with next-hour changes. We used that result to test change features and a change target.
-\end{itemize}
+Concentrations tended to be higher in winter, and daily medians were lowest near 14:00 and highest near 22:00. These patterns motivated clock features and a full year of testing. Recent pollutant changes had rank correlations of 0.4 to 0.65 in magnitude with next-hour changes, so we tested changes as both inputs and prediction targets.
 
 \reportplot{doc-distributions}{fig:distributions}{Pollution levels, their log transform, and hourly changes in the development data. The rightmost histogram uses a log count axis to make rare changes visible. From the \href{\draftlink}{team report draft}.}
 
@@ -175,6 +171,8 @@ We explored January 2024 to November 2025 and left the test year out of this ste
 We used five expanding-window folds to choose features, compare model families and tune the boosted models. Each fold trained on earlier data, left a 24-hour gap and validated on roughly ten weeks of 2025. We compared experiments using the average MAE across the five folds.
 
 In the first fold, we fit on 2024 data and validate on the first block of 2025. The next fold includes most of that block in training and validates on the following block. Adjacent hours often share features, including readings from the same 24-hour history. Keeping the order and leaving a gap reduces overlap between training and validation. We reserved a full year for testing to measure performance through all seasons.
+
+The first three folds have 1,603 validation examples each. Weather gaps reduce the last two to 1,053 and 914. We give each fold equal weight when averaging MAE, so the earlier, more complete periods have the same influence on model selection as the later ones.
 
 The release script uses the fixed chronological splits in Table~\ref{tab:splits}. It uses validation to pick the original forest's maximum depth, refits the chosen models on the development period and scores them on the same test hours. The refit ends 24 hours before the test period.
 
@@ -194,7 +192,7 @@ Held-out test & Dec 2025 -- Nov 2026 & Final evaluation & 8,693 \\
 \end{tabular}
 \end{table}
 
-\subsection{What goes into each model}
+\subsection{Training features}
 
 Table~\ref{tab:features} lists the inputs to the served models. A \emph{lag} is a past value. A \emph{change} subtracts two values at specific hours. The clock features use sine and cosine to put nearby times close together, including 23:00 and midnight. All clock features use Beijing time.
 
@@ -225,31 +223,52 @@ At 14:00, the ensemble can use the weather forecast for 15:00 because we already
 
 \subsection{How the models work}
 
-A regression model predicts a number. A regression tree does this by asking a series of yes-or-no questions about the inputs. For example, a split could ask whether \pmt{} rose in the past hour. The path ends at a leaf, which gives a single prediction for all examples that reach it. We use four models and compare them with persistence, which needs no training.
+A regression tree predicts a number by asking a series of yes-or-no questions about the inputs, such as whether \pmt{} rose in the past hour. The path ends at a leaf, which gives a single prediction for all examples that reach it. We compare our four models with persistence, which needs no training.
 
-\begin{itemize}
-  \item \textbf{Linear regression.} The model adds a weighted contribution from each input to a starting value. Training chooses the weights that minimise squared errors. We put inputs on a common scale before fitting and use the output as the next-hour concentration.
-  \item \textbf{Random forest.} Each tree learns from a different sample of the training rows, drawn with replacement. We average the trees' concentration predictions so unusual splits in one tree have less effect on the result.
-  \item \textbf{Histogram gradient boosting.} The model groups numeric inputs into bins to find splits quickly. It adds trees one at a time, with each new tree reducing the errors of the prediction so far. We use its output as an adjustment to the current concentration.
-  \item \textbf{Boosted ensemble.} We average the predicted changes from a larger gradient booster and an Extra Trees model. Extra Trees tries random split thresholds and averages its trees. The two models can make different mistakes, so an average can reduce the effect of either one's large errors.
-\end{itemize}
+Linear regression adds a weighted contribution from each input to a starting value. We put the inputs on a common scale before fitting, choose weights that minimise squared errors and use the output as the next-hour concentration.
+
+In a random forest, each tree learns from a different sample of the training rows, drawn with replacement. We average the trees' concentration predictions so unusual splits in one tree have less effect on the result.
+
+Histogram gradient boosting groups numeric inputs into bins to find splits quickly. It adds trees one at a time, with each new tree reducing the errors of the prediction so far. We use its output as an adjustment to the current concentration.
+
+The boosted ensemble averages the predicted changes from a larger gradient booster and an Extra Trees model. Extra Trees tries random split thresholds and averages its trees. The two models can make different mistakes, so an average can reduce the effect of either one's large errors.
 
 The choice of target affects what a tree has to learn. If two hours have current concentrations of 40 and 80\ugm{} but both rise by 10\ugm, their next-hour levels differ. A tree that predicts the change can give both hours the same adjustment.
 
-\subsection{What we tried and kept}
+\subsection{Model development}
 
-We first compared model families using the same 35 candidate inputs and the same validation folds. We then tuned the most promising tree models. Tuning changes settings such as tree depth and learning rate. The model still learns its splits from the training data in each fold.
+We first compared model families with the same 35 candidate inputs, change target and validation folds. Table~\ref{tab:family-comparison} shows selected results before tuning. The three leading tree models were close, so we tuned all three. Tuning chooses settings such as tree depth and learning rate. The splits are still learned from each fold's training data.
 
-\begin{itemize}
-  \item \textbf{Predicting the change helped trees.} With the same 35 candidate inputs, predicting the change lowered forest MAE from 6.49 to 5.78\ugm{} and histogram gradient boosting MAE from 6.31 to 5.83\ugm. A tree predicts a constant per leaf. Starting from the current concentration lets it use its splits to learn the adjustment.
-  \item \textbf{Tuning helped the boosted models most.} We ran 40 Optuna trials per family for the three leading tree models~\cite{akiba2019}. MAE went from 5.88 to 5.48\ugm{} for LightGBM, from 5.83 to 5.55\ugm{} for histogram gradient boosting, and from 5.78 to 5.71\ugm{} for the random forest.
-  \item \textbf{Extra lags and PCA added little.} Removing seven candidate \pmt{} history features left gradient boosting accuracy effectively unchanged. For tuned LightGBM, keeping 28 inputs gave 5.49\ugm{} MAE. Principal component analysis (PCA) at 95\% explained input variance gave 6.15\ugm. PCA keeps directions of high input variance. Here, some low-variance directions carried information about the target.
-  \item \textbf{A simple average worked best.} On 52 inputs, the retuned booster reached 5.34\ugm. Averaging it equally with an Extra Trees model lowered MAE to 5.27\ugm. Extra Trees randomizes split thresholds, so its errors can differ from the booster's~\cite{geurts2006}. Adding LightGBM to the average gave no further gain.
-\end{itemize}
+\begin{table}[!htb]
+\centering\small\singlespacing
+\caption{Selected models before tuning. Scores are averages across five development folds in \textmu g/m\textsuperscript{3}.}
+\label{tab:family-comparison}
+\begin{tabularx}{\textwidth}{@{}LrrL@{}}
+\toprule
+Model & MAE & RMSE & Follow-up \\
+\midrule
+Random forest & 5.78 & 9.91 & Tuned \\
+Histogram gradient boosting & 5.83 & 9.84 & Tuned and served \\
+LightGBM & 5.88 & 9.89 & Tuned \\
+XGBoost & 6.16 & 10.31 & Dropped after screening \\
+Linear regression & 7.60 & 11.56 & Original version kept as a reference \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Predicting the one-hour change improved both tree models on the same 35 inputs. It lowered forest MAE from 6.49 to 5.78\ugm{} and histogram gradient boosting MAE from 6.31 to 5.83\ugm. A tree predicts a constant per leaf. Starting from the current concentration lets it use its splits to learn the adjustment.
+
+We then ran 40 Optuna trials per family to tune the three leading tree models~\cite{akiba2019}. MAE went from 5.88 to 5.48\ugm{} for LightGBM, from 5.83 to 5.55\ugm{} for histogram gradient boosting, and from 5.78 to 5.71\ugm{} for the random forest.
+
+After tuning, we tested whether the models needed all 35 inputs. Removing seven candidate \pmt{} history features left gradient boosting accuracy effectively unchanged. For tuned LightGBM, keeping 28 inputs gave 5.49\ugm{} MAE. Principal component analysis (PCA) at 95\% explained input variance gave 6.15\ugm. PCA keeps directions of high input variance. Here, some low-variance directions carried information about the target.
+
+With the expanded set of 52 inputs, the retuned booster reached 5.34\ugm. Averaging it equally with an Extra Trees model lowered MAE to 5.27\ugm. Extra Trees randomizes split thresholds, so its errors can differ from the booster's~\cite{geurts2006}. Adding LightGBM to the average gave no further gain.
 
 Figure~\ref{fig:development} puts the gains in order. Table~\ref{tab:models} gives the settings we ship. The original models retain their first feature set so we can compare the new forecast with the first dashboard release.
 
 To choose the extra ensemble inputs, we tried adding one group at a time and kept the group with the largest improvement, provided it lowered average MAE by more than 0.25\%. Longer pollutant changes helped most in this search. The next-hour weather and day of year made smaller gains once the other groups were in place.
+
+We also tested the hour's position in the data provider's three-hour cycle. It made a small improvement in validation, but it could help the model learn how the CAMS series is produced. We left it out because that pattern may change with another source, such as station measurements.
 
 \reportplot{development}{fig:development}{Mean MAE across the five development folds. The largest gains occurred early, when we added pollutant changes and clock features.}
 
@@ -303,12 +322,6 @@ The forecast cards show the next-hour concentration from each model. The dashboa
 
 The replay recomputes past forecasts using the data available on the current request (Figure~\ref{fig:replay}). Open-Meteo can revise past values, so the replay shows how the current bundle performs on the feed as it stands. Measuring accuracy at the moment of issue would require saving the original predictions and their timestamps.
 
-\reportplot{live-dashboard}{fig:dashboard}{Beijing Air homepage on 6 December 2026. The forecast cards show the next hour and the air-quality guidance uses the ensemble forecast.}
-
-\reportplot{live-replay}{fig:replay}{The dashboard's 24-hour replay. The chart compares recomputed forecasts with CAMS for each completed hour. All 24 hours were scored in this capture.}
-
-\FloatBarrier
-
 \subsection{Code, dependencies and commands}\label{sec:commands}
 
 The \href{\repolink}{GitHub repository} contains the code and notebooks. Training uses Python 3.12 on a CPU and the pinned packages in \code{backend/requirements-train.txt}. The dashboard uses Node.js 24 and the npm lockfile. Use two terminals to start the API and the dashboard.
@@ -342,12 +355,17 @@ The release writes one row per test hour to \code{evaluation/held-out.csv}. Each
 
 The boosted ensemble had the lowest MAE and RMSE on the same 8,693 test hours for every model. Table~\ref{tab:results} uses the report's retraining run. The dashboard shows its own release run, so values can differ slightly. A single decision tree from our proposal reached 10.18\ugm{} MAE and 17.98\ugm{} RMSE on the original inputs. We left it out of serving because the original forest performed better.
 
-Every model sees the same evaluation hours, including persistence. That keeps missing inputs from giving one model an easier test. The ensemble's MAE of 5.96\ugm{} means its forecast was about 6\ugm{} away from the CAMS value on average. Mean squared error (MSE) averages squared misses, and RMSE takes its square root to return to the original units.
+For the $i$th scored hour, let $e_i$ be the forecast minus the CAMS reference. We calculate the scores over the same $n$ hours for every model, including persistence.
+\begin{equation*}
+\mathrm{MAE} = \frac{1}{n}\sum_{i=1}^{n}|e_i|, \qquad
+\mathrm{MSE} = \frac{1}{n}\sum_{i=1}^{n}e_i^2, \qquad
+\mathrm{RMSE} = \sqrt{\mathrm{MSE}}.
+\end{equation*}
+The ensemble's MAE of 5.96\ugm{} is its average miss relative to CAMS. RMSE gives large misses more weight and uses the same units as MAE.
 
 \begin{table}[!htb]
 \centering\small\singlespacing
-\caption{Accuracy on the held-out year (\textmu g/m\textsuperscript{3}; MSE in squared units). The last
-column is the reduction in MAE relative to persistence.}
+\caption{Accuracy on the held-out year (\textmu g/m\textsuperscript{3}, with mean squared error in squared units). The last column gives the reduction in MAE relative to persistence.}
 \label{tab:results}
 \begin{tabular}{@{}lrrrrr@{}}
 \toprule
@@ -362,7 +380,7 @@ Persistence & 11.61 & 19.65 & 385.9 & 13.93 & -- \\
 \end{tabular}
 \end{table}
 
-\subsection{How often were the warnings right?}
+\subsection{Warning performance}
 
 \textbf{Recall} is the share of actual events we caught. \textbf{Precision} is the share of issued warnings that were correct. \textbf{F1} is their harmonic mean, so it drops when either is low. We scored 1,059 sharp rises and 3,854 high-pollution hours using the dashboard's default thresholds.
 
@@ -388,16 +406,17 @@ Persistence & 0\% & -- & 0.00 & 92\% & 92\% & 0.921 \\
 
 High pollution tends to last across consecutive hours, so persistence already scores well on that event. It never predicts a rise. For the ensemble, lowering the forecast rise threshold to 10\ugm{} would catch 73\% of actual rises of at least 15\ugm, with precision falling to 75\% (Figure~\ref{fig:alerts}).
 
+The two tests answer different questions. A forecast can flag a sharp rise while the predicted level remains below 75\ugm. A sustained high level can also meet the high-pollution threshold with little change from the previous hour. Reporting the scores separately shows how well the model serves each use.
+
 \reportplot{alerts-bias}{fig:alerts}{Left panel shows precision and recall as the forecast rise threshold changes. Dots mark 15\ugm. The right panel shows average signed error by CAMS pollution level. Negative values mean forecasts were too low.}
 
-\subsection{When the models miss}
+\subsection{Error patterns}
 
-\begin{itemize}
-  \item \textbf{Severe pollution.} The ensemble forecast 1.1\ugm{} too high on average below 35\ugm{} and 4.9\ugm{} too low at or above 150\ugm. Severe hours made up about 14\% of the test set. The original forest was 8.2\ugm{} too low on those hours, and linear regression was 13.4\ugm{} too low.
-  \item \textbf{Time of day.} The ensemble's MAE was about 2\ugm{} in the early afternoon and about 17\ugm{} at 08:00 and 20:00 Beijing time. Those peaks line up with 00:00 and 12:00 UTC. A change between CAMS forecast runs could explain them, but we did not test that.
-  \item \textbf{Season.} Monthly MAE ranged from 3.2\ugm{} in April to 10.7\ugm{} in November. In calmer months the models came much closer to persistence (Figure~\ref{fig:conditional}).
-  \item \textbf{Location.} All users receive a forecast for the same CAMS grid cell. We can measure mistakes across time and pollution levels. The grid cell gives us no way to check accuracy or exposure across districts.
-\end{itemize}
+The direction of the ensemble's errors varied with pollution level. It forecast 1.1\ugm{} too high on average below 35\ugm{} and 4.9\ugm{} too low at or above 150\ugm. Severe hours made up about 14\% of the test set. The original forest was 8.2\ugm{} too low on those hours, and linear regression was 13.4\ugm{} too low.
+
+The ensemble's MAE was about 2\ugm{} in the early afternoon and about 17\ugm{} at 08:00 and 20:00 Beijing time. Those peaks line up with 00:00 and 12:00 UTC, and changes between CAMS forecast runs are one possible explanation. Monthly MAE ranged from 3.2\ugm{} in April to 10.7\ugm{} in November, and the models came much closer to persistence in calmer months (Figure~\ref{fig:conditional}).
+
+All users receive a forecast for the same CAMS grid cell. We can measure errors across time and pollution levels, while district-level accuracy and exposure would require local measurements.
 
 Figure~\ref{fig:peak} shows a concrete failure. The forest flattened the biggest peak in the test year, and persistence followed the concentration with a one-hour delay. The ensemble tracked that peak more closely, although its errors still spread out at high concentrations.
 
@@ -406,16 +425,32 @@ Figure~\ref{fig:peak} shows a concrete failure. The forest flattened the biggest
 
 \subsection{How to read the deployed evaluation}
 
-The dashboard's \href{\dashboardlink/training}{Training and Evaluation page} shows how the deployed version performed on its held-out year. Compare models within a month in Figure~\ref{fig:live-monthly} to see when a model adds value over the no-change line. In Figure~\ref{fig:live-pollution}, the groups use actual CAMS concentrations so each model is compared on the same hours. These groups show error size. The signed errors in Figure~\ref{fig:alerts} show whether forecasts tend to be high or low.
+The dashboard's \href{\dashboardlink/training}{Training and Evaluation page} shows the saved metrics for the deployed bundle. The appendix shows MAE by month and by actual CAMS concentration (Figures~\ref{fig:live-monthly} and~\ref{fig:live-pollution}). Grouping by actual concentration compares each model on the same hours. Signed errors, shown in Figure~\ref{fig:alerts}, indicate whether forecasts tend to be high or low.
 
-\reportplot[width=\textwidth,trim=0bp 20bp 0bp 0bp,clip]{live-monthly}{fig:live-monthly}{Monthly held-out MAE from the deployed dashboard on 6 December 2026. The site labels persistence as No change.}
-\reportplot{live-pollution}{fig:live-pollution}{Held-out MAE by CAMS pollution level from the same release. Both axes use \textmu g/m\textsuperscript{3}.}
-
-\subsection{Which inputs mattered most?}
+\subsection{Feature importance}
 
 We shuffled one feature group at a time across test hours, leaving the others in place, and averaged the resulting change in MAE over three shuffles. This checks how much the fitted ensemble relies on each group. Shuffling pollutant changes raised MAE by 5.83\ugm, and shuffling the clock and season group raised it by 2.49\ugm. Shuffling current weather raised MAE by 0.13\ugm. Recent pollution can already reflect some of the effect of weather, and related input groups can substitute for each other.
 
 \reportplot[width=0.73\textwidth,trim=206bp 0bp 0bp 13bp,clip]{importance}{fig:importance}{Feature-group permutation importance for the boosted ensemble. A longer bar means the model made larger errors after we shuffled that group.}
+
+We also retrained the ensemble after removing one feature group at a time. Shuffling shows which features the fitted model uses. Retraining shows how well the remaining inputs can replace a group. Table~\ref{tab:feature-removal} shows that the largest losses came from removing recent pollutant changes and clock features. The similar scores without either weather group suggest that reducing the number of inputs is worth testing on a fresh period.
+
+\begin{table}[!htb]
+\centering\small\singlespacing
+\caption{Ensemble MAE after retraining with selected feature groups removed. Scores are averages across five development folds in \textmu g/m\textsuperscript{3}.}
+\label{tab:feature-removal}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Inputs retained & Count & MAE \\
+\midrule
+All inputs & 52 & 5.27 \\
+Without one-hour pollutant changes & 46 & 6.01 \\
+Without hour and weekday features & 46 & 5.71 \\
+Without current weather & 46 & 5.25 \\
+Without next-hour weather & 45 & 5.31 \\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \FloatBarrier
 \section{Discussion of the Results}
@@ -428,22 +463,23 @@ An earlier six-model bundle exceeded the Python serverless function size limit. 
 
 \section{Recommendations}
 
-\begin{enumerate}
-  \item \textbf{Lead with the boosted ensemble.} Keep persistence visible so users can see what the ML forecast adds.
-  \item \textbf{Choose the alert threshold on validation data.} Compare how many extra rises a lower threshold catches with how often it raises a false alarm. Tell users that the model tends to underestimate severe hours.
-  \item \textbf{Check the forecast against monitoring stations.} Compare errors and warnings with hourly ground measurements before making claims about local exposure.
-  \item \textbf{Log forecasts when they are issued.} Track API latency, missing inputs and forecast error over time. Compare a release candidate's error with the current model's error.
-\end{enumerate}
+We recommend using the boosted ensemble as the primary forecast and keeping persistence visible for comparison. We would set the alert threshold on validation data by weighing the extra rises detected against the extra false alarms. The dashboard should also communicate the tendency to underestimate severe pollution.
+
+Before making claims about local exposure, we would compare forecast errors and warnings with hourly ground measurements.
+
+Logging forecasts when issued would let us track forecast error alongside API latency and missing inputs. We could then compare release candidates with the current model on recent data.
 
 \section{Limitations, Caveats and Future Work}
 
-\begin{itemize}
-  \item \textbf{Data.} CAMS represents a regional grid cell. The hourly series appears consistent with interpolation from coarser time steps, which may make next-hour prediction easier. We need station measurements to measure accuracy at neighbourhood level.
-  \item \textbf{Evaluation.} We inspected the test year after the initial study. Later changes were selected on development folds, and a fresh period would give a cleaner confirmation. Resampling weeks instead of individual hours in a bootstrap would help preserve the correlation between nearby hours when estimating uncertainty in model differences.
-  \item \textbf{Model.} The output is a single estimate one hour ahead. We would test longer forecasts, where users have more time to act, and prediction intervals to indicate when the forecast is uncertain.
-  \item \textbf{Operations.} Training dates are fixed, forecasts depend on upstream feeds, and there is no production error log or drift alarm. A timestamped log would also let us compare the inputs seen live with what the archive later shows.
-  \item \textbf{Activity guidance.} The bands are defined for 24-hour averages. We use them as a rough hourly guide. Applying the approach to Singapore haze would require local data and a new evaluation.
-\end{itemize}
+CAMS represents a regional grid cell. The hourly series appears consistent with interpolation from coarser time steps, which may make next-hour prediction easier. We need station measurements to measure accuracy at neighbourhood level.
+
+A fresh test period would strengthen the evaluation because we inspected the held-out year after the initial study. We selected later changes on development folds. Resampling weeks instead of individual hours in a bootstrap would help preserve the correlation between nearby hours when estimating uncertainty in model differences.
+
+Each model currently returns a single estimate one hour ahead. Longer forecasts would give users more time to act, and prediction intervals could show how much uncertainty to expect.
+
+In production, forecasts depend on upstream feeds and the training dates are fixed. The service has no error log or drift alarm. A timestamped log would also let us compare the inputs seen live with what the archive later shows.
+
+The activity guidance uses bands defined for 24-hour averages as a rough guide for the next hour. Applying the approach to Singapore haze would require local data and a new evaluation.
 
 \section{Conclusion}
 
@@ -496,6 +532,19 @@ Bharat Pareek & Front-end and back-end review, demonstration, discussion and lim
 \bottomrule
 \end{tabularx}}
 
+
+\clearpage
+\section{Website Screenshots}
+
+\reportplot{live-dashboard}{fig:dashboard}{Beijing Air homepage on 6 December 2026. The forecast cards show the next hour and the air-quality guidance uses the ensemble forecast.}
+
+\reportplot{live-replay}{fig:replay}{The dashboard's 24-hour replay. The chart compares recomputed forecasts with CAMS for each completed hour. All 24 hours were scored in this capture.}
+
+\clearpage
+\subsection{Training and Evaluation}
+
+\reportplot[width=\textwidth,trim=0bp 20bp 0bp 0bp,clip]{live-monthly}{fig:live-monthly}{Monthly held-out MAE from the deployed dashboard on 6 December 2026. The site labels persistence as No change.}
+\reportplot{live-pollution}{fig:live-pollution}{Held-out MAE by CAMS pollution level from the same release. Both axes use \textmu g/m\textsuperscript{3}.}
 
 \clearpage
 \section{GitHub Actions Release Run}
