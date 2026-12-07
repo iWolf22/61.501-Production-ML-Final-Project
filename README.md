@@ -44,24 +44,23 @@ We train on Beijing air quality and weather data from January 2024 to August 202
 - [`.github/`](.github/) — Training and deployment workflow.
 - [`vercel.json`](vercel.json) — Disables Vercel's direct Git builds.
 
-## Evaluate a model
+## Reproduce the report evaluation
 
-Evaluate every prediction column in the available held-out test set:
+After training—or after downloading the `evaluation` artifact—run:
 
 ```bash
 cd backend
-python evaluate.py --list-models
-python evaluate.py --all
+python evaluate.py
 ```
 
-The harness prefers `evaluation/held-out.csv` from a current training run and
-falls back to the checked-in `results/held-out-predictions.csv`. It prints the
-main regression metrics and writes one
-`evaluation/<model>-summary.json`. The JSON includes MAE, RMSE, MSE, R²,
-bias, error percentiles, deterministic bootstrap confidence intervals, and
-improvement over the persistence baseline. Use `--model` for one available
-column, or use `--input`, `--output-dir`, `--bootstrap-samples`, and `--seed`
-to customize a run.
+The harness reproduces the held-out metrics used in the report: MAE, RMSE,
+MSE, improvement over persistence, sharp-rise and high-pollution precision,
+recall and F1, and error magnitude and bias by month, Beijing hour, and
+pollution level. It writes a JSON summary, CSV versions of Tables 6 and 7, and
+the accuracy, warning, temporal-error, and extreme-event figures to
+`evaluation/report/`. If the matching `artifacts/metrics.json` is present, it
+also fills in validation MAE. Use `--input`, `--metrics`, and `--output-dir`
+to override those locations.
 
 ## Course outline
 
