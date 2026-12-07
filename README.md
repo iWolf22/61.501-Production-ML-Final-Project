@@ -19,7 +19,7 @@ The dashboard shows all four next-hour predictions, each model's error on a held
 
 Each forecast is labelled with its PM2.5 band from China's HJ 633-2012 index, with suggested activities for the next hour. Chart lines can be switched on and off per model.
 
-A second tab, **Training & evaluation**, shows the data splits, validation scores, held-out errors by month and pollution level, and the dimension-reduction results.
+A second tab, **Training & evaluation**, shows the data splits, validation scores, held-out errors by month, hour and pollution level, bias, alert trade-offs, input importance and the dimension-reduction results.
 
 We train on Beijing air quality and weather data from January 2024 to August 2025, choose settings on September to November 2025, refit on both, and test on December 2025 to November 2026. Successful training runs include a copy of the data in the `evaluation` artifact. [Open-Meteo air quality](https://open-meteo.com/en/docs/air-quality-api) · [Open-Meteo weather archive](https://open-meteo.com/en/docs/historical-forecast-api) · [Training runs](https://github.com/iWolf22/61.501-Production-ML-Final-Project/actions/workflows/train-and-release.yml)
 
@@ -41,6 +41,7 @@ We train on Beijing air quality and weather data from January 2024 to August 202
 - [`web/app/`](web/app/) — Dashboard, charts, and styles.
 - [`backend/`](backend/) — Flask API, Open-Meteo client, model training, and evaluation.
 - [`backend/tests/`](backend/tests/) — Forecast tests.
+- [`docs/figures/`](docs/figures/) — Report figures and dashboard screenshots. `python backend/figures.py` redraws the analysis figures after training.
 - [`.github/`](.github/) — Training and deployment workflow.
 - [`vercel.json`](vercel.json) — Disables Vercel's direct Git builds.
 

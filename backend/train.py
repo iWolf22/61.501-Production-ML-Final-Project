@@ -20,7 +20,7 @@ from open_meteo import (
     AIR_MODEL, AIR_UNITS, AIR_URL, ARCHIVE_URL, CHANGE_FEATURES, HOUR, WEATHER_MODEL,
     WEATHER_UNITS, change_features, fetch, hourly, pm25,
 )
-from report import breakdown, research
+from report import breakdown, importance, research
 
 ROOT = Path(__file__).resolve().parent
 ARTIFACTS = ROOT / "artifacts"
@@ -114,6 +114,7 @@ def fit(air, weather):
         "test": {name: {"parameters": best[name][1], **score(test_y, columns[name])} for name in models},
     }
     report["evaluation"] = breakdown(test_times, test_y, test_x[:, 0], columns)
+    report["evaluation"]["importance"] = importance(models["boosted_ensemble"], test_x, test_y, SEED)
     report["research"] = research()
     np.savetxt(EVALUATION / "held-out.csv",
                np.column_stack((test_times, test_y, test_x[:, 0], *columns.values())),

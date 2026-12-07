@@ -121,6 +121,15 @@ class InferenceTests(unittest.TestCase):
         self.assertEqual(result["high"]["model"], {"recall": 1.0, "precision": 1.0, "f1": 1.0})
         self.assertEqual([row["mae"]["model"] for row in result["by_level"]], [20.0, 10.0])
 
+    def test_breakdown_reports_bias_and_alert_curves(self):
+        times = np.array([CURRENT, CURRENT + HOUR])
+        result = breakdown(times, np.array([40.0, 100.0]), np.array([40.0, 50.0]), {"model": np.array([60.0, 90.0])})
+        self.assertEqual([row["bias"]["model"] for row in result["by_level"]], [20.0, -10.0])
+        self.assertEqual([row["hour"] for row in result["by_hour"]], [0, 1])
+        # The real rise has the larger forecast rise, so every share of rises is caught without a false alert.
+        self.assertEqual(set(result["curves"]["rises"]["model"]), {1.0})
+        self.assertNotIn("persistence", result["curves"]["rises"])
+
     def test_invalid_requests(self):
         for dates, names in (
             (["2026-12-01T16:00:00"], list(MODELS)),

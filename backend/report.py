@@ -6,11 +6,14 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
+from open_meteo import AIR_UNITS, CHANGE_FEATURES, FEATURES, WEATHER_UNITS
+
 RESULTS = Path(__file__).with_name("results")
 BEIJING = ZoneInfo("Asia/Shanghai")
 LEVELS = (("0-35", 0, 35), ("35-75", 35, 75), ("75-150", 75, 150), ("150+", 150, np.inf))
 SPIKE = 15  # a rise of at least this much within the hour
 HIGH = 75  # PM2.5 at or above this counts as a high-pollution hour
+RECALLS = tuple(step / 20 for step in range(1, 20))  # where the precision-recall curves are read
 
 
 def detection(real, flagged):
@@ -26,6 +29,56 @@ def mean_errors(actual, columns, mask):
     return {name: float(np.abs(predicted[mask] - actual[mask]).mean()) for name, predicted in columns.items()}
 
 
+def mean_bias(actual, columns, mask):
+    """Mean of forecast minus actual. Negative means the model forecasts too low."""
+    return {name: float((predicted[mask] - actual[mask]).mean()) for name, predicted in columns.items()}
+
+
+def precision_at_recall(real, scores):
+    """Precision at the first alert threshold that catches each share in RECALLS of the real events."""
+    order = np.argsort(-scores, kind="stable")
+    ranked, hits = scores[order], np.cumsum(real[order])
+    # A threshold cannot separate tied scores, so only the last row of each tie is a usable cut.
+    cut = np.append(ranked[:-1] != ranked[1:], True)
+    recall = hits[cut] / max(hits[-1], 1)
+    precision = hits[cut] / (np.flatnonzero(cut) + 1)
+    return [float(precision[min(np.searchsorted(recall, level), len(recall) - 1)]) for level in RECALLS]
+
+
+def feature_groups():
+    """The ensemble's inputs by kind, as column positions in CHANGE_FEATURES."""
+    groups = {
+        "Pollutant changes": [name for name in CHANGE_FEATURES if "_diff_" in name],
+        "Current pollutants": list(AIR_UNITS),
+        "PM2.5 history and ratios": [*FEATURES[len(AIR_UNITS) + len(WEATHER_UNITS):],
+                                     "pm25_share_of_pm10", "pm25_minus_mean_24h"],
+        "Time of day, week and year": [name for name in CHANGE_FEATURES if name.startswith(("hour_", "dow_", "doy_"))],
+        "Current weather": [*WEATHER_UNITS, "humidity_gap"],
+        "Next-hour weather forecast": [name for name in CHANGE_FEATURES if name.endswith("_next")],
+    }
+    return {label: [CHANGE_FEATURES.index(name) for name in names] for label, names in groups.items()}
+
+
+def importance(model, inputs, actual, seed, repeats=3):
+    """Rise in the ensemble's held-out MAE when one group of inputs is shuffled between hours."""
+    current = inputs[:, 0].copy()  # the forecast is current PM2.5 plus the predicted change
+
+    def error(rows):
+        return float(np.abs(np.maximum(0, current + model.predict(rows)) - actual).mean())
+
+    base = error(inputs)
+    random = np.random.default_rng(seed)
+    result = []
+    for label, positions in feature_groups().items():
+        errors = []
+        for _ in range(repeats):
+            shuffled = inputs.copy()
+            shuffled[:, positions] = inputs[random.permutation(len(inputs))][:, positions]
+            errors.append(error(shuffled))
+        result.append({"group": label, "inputs": len(positions), "mae_increase": float(np.mean(errors)) - base})
+    return sorted(result, key=lambda row: -row["mae_increase"])
+
+
 def breakdown(times, actual, current, columns):
     """Held-out errors by month and by pollution level, and how well sharp rises are caught."""
     columns = {**columns, "persistence": current}
@@ -37,11 +90,22 @@ def breakdown(times, actual, current, columns):
     for label, low, high in LEVELS:
         mask = (actual >= low) & (actual < high)
         if mask.any():
-            by_level.append({"level": label, "hours": int(mask.sum()), "mae": mean_errors(actual, columns, mask)})
+            by_level.append({"level": label, "hours": int(mask.sum()), "mae": mean_errors(actual, columns, mask),
+                             "bias": mean_bias(actual, columns, mask)})
+    hours = np.array([datetime.fromtimestamp(t, BEIJING).hour for t in times])
+    by_hour = [{"hour": int(hour), "hours": int((hours == hour).sum()), "mae": mean_errors(actual, columns, hours == hour),
+                "bias": mean_bias(actual, columns, hours == hour)} for hour in sorted(set(hours))]
+    curves = {
+        "recall": list(RECALLS),
+        # "No change" never forecasts a rise, so it has no curve for sharp rises.
+        "rises": {name: precision_at_recall(real, predicted - current) for name, predicted in columns.items()
+                  if name != "persistence"},
+        "high": {name: precision_at_recall(actual >= HIGH, predicted) for name, predicted in columns.items()},
+    }
     return {
         "by_month": [{"month": month, "hours": int((months == month).sum()),
                       "mae": mean_errors(actual, columns, months == month)} for month in sorted(set(months))],
-        "by_level": by_level, "spike_hours": int(real.sum()), "spikes": spikes,
+        "by_level": by_level, "by_hour": by_hour, "curves": curves, "spike_hours": int(real.sum()), "spikes": spikes,
         "high_hours": int((actual >= HIGH).sum()), "high": high_pollution,
     }
 
